@@ -63,14 +63,32 @@ jobs:
               wait('downloading')
               assert u.status()['state']=='ready' and updates.verified_setup(u.path(u.manifest),u.manifest)
               print('Triggering Windows installation and restart')
+              import subprocess,os
+              original=subprocess.Popen
+              def trace(*args,**opts):
+                  with open(u.root/'helper-out.txt','wb') as stdout, open(u.root/'helper-err.txt','wb') as stderr:
+                      opts.update(stdout=stdout,stderr=stderr)
+                      child=original(*args,**opts)
+                      print('Helper process',child.pid,'started in',os.getcwd(),flush=True)
+                      (u.root/'helper-id.txt').write_text(str(child.pid))
+                      return child
+              subprocess.Popen=trace
               assert u.install()['state']=='installing'
           '@
           $test | & "$root\ai\python.exe" -B -X utf8 -
           if ($LASTEXITCODE) { throw 'Installed updater check failed' }
           $log = Join-Path $state 'last-update.txt'
           if (Test-Path "$state\ARC-0.17.4-*-Setup.exe") {
-            for ($i=0; $i -lt 90 -and !(Test-Path $log); $i++) { Start-Sleep -Seconds 1 }
-            if (!(Test-Path $log)) { throw 'No install result' }
+            for ($i=0; $i -lt 20 -and !(Test-Path $log); $i++) { Start-Sleep -Seconds 1 }
+            Get-ChildItem -LiteralPath $state | Select-Object Name, Length | Format-Table
+            Get-Content "$root\ARC-build.json"
+            Get-Content "$state\helper-out.txt" -Tail 30
+            Get-Content "$state\helper-err.txt" -Tail 30
+            if (Test-Path "$state\install-error.txt") { Get-Content "$state\install-error.txt" }
+            if (!(Test-Path $log)) {
+              Get-Process -Id (Get-Content "$state\helper-id.txt") -ErrorAction SilentlyContinue | Select-Object Name,Id,Responding
+              throw 'No install result'
+            }
             Get-Content $log
             if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.4') { throw 'Incorrect updated version' }
             if ((Get-Content -LiteralPath $marker -Raw) -ne 'sample session' -or (Get-FileHash "$root\ai\pythonw.exe").Hash -ne $before) { throw 'Session or runtime changed' }
