@@ -316,6 +316,11 @@ jobs:
                Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
                Application.ThreadException+=(s,e)=>Error(e.Exception);
                Root=Path.GetFullPath((IsSetup||Has("/helper"))?Reg("InstallLocation",Home):Path.GetDirectoryName(Me)).TrimEnd('\\');
+               if(IsSetup&&!PatchMode&&Reg("InstallLocation","")==""&&Directory.Exists(Root)&&Directory.EnumerateFileSystemEntries(Root).Any()&&!File.Exists(M("removed"))&&!File.Exists(M(@"pending\journal"))){
+                 string next=Path.Combine(Local,@"Programs\Oddworks\ARC");
+                 Root=next;int suffix=2;
+                 while(Directory.Exists(Root)&&Directory.EnumerateFileSystemEntries(Root).Any()&&!File.Exists(M("removed"))&&!File.Exists(M(@"pending\journal")))Root=next+" "+(suffix++);
+               }
                if(IsSetup&&!PatchMode&&Get("/DIR=")!="")Root=Path.GetFullPath(Get("/DIR=")).TrimEnd('\\');
                VST=Reg("InstalledVST3","1")=="1";Desk=Reg("InstalledShortcut","1")=="1";
                if(IsSetup&&Has("/NOVST")&&Installed()=="")VST=false;
@@ -866,9 +871,88 @@ jobs:
           Confirm-Launch
           Get-Content $log -Tail 8
           Write-Host 'PASS graphical setup, destination browser control, shortcut controls, Launch ARC and studio readiness'
+  legacy:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arc-windows
+          path: out
+      - name: Uninstall legacy ARC and install to a safe default without moving user files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Setup.exe'
+          curl.exe -fsSL --retry 3 -o baseline.exe $uri
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '722001229e9be12a1968b4779180859a7ba810e82d9ddba284ac126623fa9eff') { throw 'Baseline failed verification' }
+          $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          function Run-Setup ($exe, $arguments) {
+              $p = Start-Process -FilePath "$pwd\$exe" -ArgumentList $arguments -PassThru
+              if (!$p.WaitForExit(75000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; throw "Setup did not exit" }
+              Write-Host "$exe exit $($p.ExitCode)"
+              if ($p.ExitCode) { throw 'Setup failed' }
+          }
+          python -c "from pathlib import Path; f=Path('baseline.exe').read_bytes(); Path('foundation.exe').write_bytes(f.split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_BEGIN',1)[1].split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_END',1)[0])"
+          if ($LASTEXITCODE -or (Get-FileHash foundation.exe).Hash -ne '2ec4f3be7e4e19bb626ece437517f13a868f3f90d44d7c06b94ccb90dd136634') { throw 'Unexpected foundation' }
+          Run-Setup 'foundation.exe' '/S /LOCALAI=0'
+          Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
+          $ErrorActionPreference='Stop'
+          Set-Content "$root\sample-project.arc.json" 'legacy sample' -NoNewline
+          Set-Content "$state\PromptMemory.json" '{}' -NoNewline
+          New-Item -Type Directory -Path "$state\Models\small-sfx-v1" -Force | Out-Null
+          Set-Content "$state\Models\small-sfx-v1\placeholder.txt" 'do not remove' -NoNewline
+          Set-Content "$state\Updates\desktop-port.txt" '53002' -NoNewline
+          $p=Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -PassThru
+          if (!$p.WaitForExit(90000)){ throw 'Old uninstaller timed out' }
+          for($n=0;$n -lt 60;$n++){if(!(Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC')){break};Start-Sleep 1}
+          Start-Sleep 2
+          foreach($item in @("$root\sample-project.arc.json","$state\PromptMemory.json","$state\Models\small-sfx-v1\placeholder.txt","$state\Updates\desktop-port.txt","$root\ARC.exe","$root\Uninstall.exe")){ Write-Host (Split-Path $item -Leaf) (Test-Path $item) }
+          if(Test-Path $root){Get-ChildItem $root -Force|ForEach-Object{Write-Host 'remains' $_.Name}}
+          Write-Host 'Old registration remains:' (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC')
+          $ErrorActionPreference='Stop'
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
+          $setup="$pwd\out\ARC-0.18.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.18.0-Update.exe"
+          $log="$state\Logs\Desktop.log"
+          function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
+            $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
+            if (!$p.WaitForExit(90000)){throw "Timed out: $exe"}
+            if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
+          }
+          function Assert-Ready([string]$version){
+            if ((Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne $version) {throw 'Installation marker mismatch'}
+            if ((Get-ItemProperty $reg).DisplayVersion -ne $version) {throw 'Windows uninstall entry mismatch'}
+          }
+          function Confirm-Launch(){
+            $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+            $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
+            if ($page.Content -notmatch 'ARC 0\.18\.0'){ throw 'Studio endpoint missing' }
+            Write-Host "Verified desktop server on port $port"
+          }
+          function Stop-TestSession(){
+            # Disposable runner only. Do not terminate browsers belonging to other workloads.
+            Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            Start-Sleep 1
+          }
+          function Wait-For([scriptblock]$test){
+            for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
+            if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
+          }
+          $oldFolder=$root
+          Invoke-App $setup '/S /LOCALAI=0'
+          $root=(Get-ItemProperty $reg).InstallLocation
+          Assert-Ready '0.18.0'
+          if ($root -eq $oldFolder -or !(Test-Path "$oldFolder\sample-project.arc.json") -or !(Test-Path "$state\Models\small-sfx-v1\placeholder.txt") -or (Get-Content "$state\PromptMemory.json" -Raw) -ne '{}' -or (Get-Content "$state\Updates\desktop-port.txt" -Raw) -ne '53002') {throw 'Legacy data changed'}
+          Invoke-App "$root\ARC Launcher.exe" '/S /verify'
+          Write-Host "PASS 0.17.6 uninstall followed by default 0.18.0 install: $root"
   sign:
     if: github.ref == 'refs/heads/main' && github.repository == 'jlc12three-ship-it/ARC-Downloads'
-    needs: [build, clean, upgrade, gui]
+    needs: [build, clean, upgrade, gui, legacy]
     runs-on: ubuntu-latest
     timeout-minutes: 6
     env:
