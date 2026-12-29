@@ -42,6 +42,9 @@ jobs:
           Set-Content -LiteralPath $marker -Value 'sample session' -NoNewline
           $before = (Get-FileHash -LiteralPath "$root\ai\pythonw.exe").Hash
           $test = @'
+          import sys,traceback
+          from pathlib import Path
+          sys.stdout=sys.stderr=open(Path(__file__).with_name('test-result.txt'),'w',encoding='utf8',buffering=1)
           import studio,updates,json,time
           u=studio.UPDATER
           assert u.current=='0.17.3', u.current
@@ -63,32 +66,32 @@ jobs:
               wait('downloading')
               assert u.status()['state']=='ready' and updates.verified_setup(u.path(u.manifest),u.manifest)
               print('Triggering Windows installation and restart')
-              import subprocess,os
-              original=subprocess.Popen
-              def trace(*args,**opts):
-                  with open(u.root/'helper-out.txt','wb') as stdout, open(u.root/'helper-err.txt','wb') as stderr:
-                      opts.update(stdout=stdout,stderr=stderr)
-                      child=original(*args,**opts)
-                      print('Helper process',child.pid,'started in',os.getcwd(),flush=True)
-                      (u.root/'helper-id.txt').write_text(str(child.pid))
-                      return child
-              subprocess.Popen=trace
-              assert u.install()['state']=='installing'
+              import http.client,threading
+              server=studio.Server(49836)
+              with server:
+                  worker=threading.Thread(target=server.handle_request)
+                  worker.start()
+                  conn=http.client.HTTPConnection(server.host,timeout=15)
+                  conn.request('POST','/updates/install',b'{}',{'X-ARC-Session':studio.TOKEN,'Content-Type':'application/json','Origin':'http://'+server.host})
+                  response=json.loads(conn.getresponse().read())
+                  conn.close()
+                  print(response)
+                  assert response['state']=='installing'
+                  worker.join(10)
+                  assert studio.UPDATE_EXIT.is_set()
           '@
-          $test | & "$root\ai\python.exe" -B -X utf8 -
-          if ($LASTEXITCODE) { throw 'Installed updater check failed' }
+          $script = Join-Path $PWD 'test-client.py'
+          Set-Content -LiteralPath $script -Value $test -Encoding utf8NoBOM
+          $app = Start-Process -FilePath "$root\ai\pythonw.exe" -WorkingDirectory "$root\ai" -ArgumentList '-B','-X','utf8',('"' + $script + '"') -PassThru
+          if (!$app.WaitForExit(180000)) { throw 'Timed out waiting for ARC' }
+          Get-Content -LiteralPath "$PWD\test-result.txt"
+          if ($app.ExitCode -ne 0) { throw 'Installed updater check failed' }
           $log = Join-Path $state 'last-update.txt'
           if (Test-Path "$state\ARC-0.17.4-*-Setup.exe") {
-            for ($i=0; $i -lt 20 -and !(Test-Path $log); $i++) { Start-Sleep -Seconds 1 }
-            Get-ChildItem -LiteralPath $state | Select-Object Name, Length | Format-Table
+            for ($i=0; $i -lt 30 -and !(Test-Path $log); $i++) { Start-Sleep -Seconds 1 }
             Get-Content "$root\ARC-build.json"
-            Get-Content "$state\helper-out.txt" -Tail 30
-            Get-Content "$state\helper-err.txt" -Tail 30
             if (Test-Path "$state\install-error.txt") { Get-Content "$state\install-error.txt" }
-            if (!(Test-Path $log)) {
-              Get-Process -Id (Get-Content "$state\helper-id.txt") -ErrorAction SilentlyContinue | Select-Object Name,Id,Responding
-              throw 'No install result'
-            }
+            if (!(Test-Path $log)) { throw 'No install result' }
             Get-Content $log
             if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.4') { throw 'Incorrect updated version' }
             if ((Get-Content -LiteralPath $marker -Raw) -ne 'sample session' -or (Get-FileHash "$root\ai\pythonw.exe").Hash -ne $before) { throw 'Session or runtime changed' }
