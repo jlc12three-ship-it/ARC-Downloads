@@ -1,167 +1,69 @@
-name: ARC startup readiness sampling
+name: ARC installed engine checks
 on:
   push:
     branches: ['qa/arc-019-acoustics']
     paths: ['.github/workflows/arc-engine-qa.yml']
 permissions:
   contents: read
-  actions: read
 jobs:
-  recovery:
-    strategy:
-      fail-fast: false
-      matrix:
-        trial: [1,2]
+  audit:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: arc-windows
-          path: out
-          run-id: 52522065351
-          github-token: ${{ github.token }}
-      - name: Windows upgrade checks
+      - name: Install verified 0.18 and check runtime
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Setup.exe'
-          curl.exe -fsSL --retry 3 -o baseline.exe $uri
-          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '722001229e9be12a1968b4779180859a7ba810e82d9ddba284ac126623fa9eff') { throw 'Baseline failed verification' }
-          $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
-          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
-          function Run-Setup ($exe, $arguments) {
-              $p = Start-Process -FilePath "$pwd\$exe" -ArgumentList $arguments -PassThru
-              if (!$p.WaitForExit(75000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; throw "Setup did not exit" }
-              Write-Host "$exe exit $($p.ExitCode)"
-              if ($p.ExitCode) { throw 'Setup failed' }
-          }
-          python -c "from pathlib import Path; f=Path('baseline.exe').read_bytes(); Path('foundation.exe').write_bytes(f.split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_BEGIN',1)[1].split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_END',1)[0])"
-          if ($LASTEXITCODE -or (Get-FileHash foundation.exe).Hash -ne '2ec4f3be7e4e19bb626ece437517f13a868f3f90d44d7c06b94ccb90dd136634') { throw 'Unexpected foundation' }
-          Run-Setup 'foundation.exe' '/S /LOCALAI=0'
-          Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
-          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
-          $ErrorActionPreference='Stop'
-          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
-          $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
-          $setup="$pwd\out\ARC-0.19.0-Setup.exe"
-          $delta="$pwd\out\ARC-0.19.0-Update.exe"
-          $log="$state\Logs\Desktop.log"
-          function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
-            $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
-            if (!$p.WaitForExit(90000)){if(Test-Path $log){Get-Content $log -Tail 22};throw "Timed out: $exe $opts"}
-            if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
-          }
-          function Assert-Ready([string]$version){
-            if ((Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne $version) {throw 'Installation marker mismatch'}
-            if ((Get-ItemProperty $reg).DisplayVersion -ne $version) {throw 'Windows uninstall entry mismatch'}
-          }
-          function Confirm-Launch(){
-            $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
-            $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-            if ($page.Content -notmatch 'ARC 0\.19\.0'){ throw 'Studio endpoint missing' }
-            Write-Host "Verified desktop server on port $port"
-          }
-          function Stop-TestSession(){
-            # Disposable runner only. Do not terminate browsers belonging to other workloads.
-            Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | ForEach-Object { $engine=Get-Process -Id $_.ProcessId; Stop-Process -Id $_.ProcessId -Force; if(!$engine.WaitForExit(15000)){throw 'Test engine did not close'} }
-            Start-Sleep -Seconds 2
-          }
-          function Wait-For([scriptblock]$test){
-            for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
-            if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
-          }
-          curl.exe -fsSL --retry 3 -o test-feed.json "https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/latest.json"
-          curl.exe -fsSL --retry 3 -o current.exe "https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Update.exe"
-          if ($LASTEXITCODE -or (Get-FileHash current.exe).Hash -ne '240aea7dd37389bdb30ae96c19b497bac043f4ce02ec453a581d1a82d735e40c'){throw 'Bad pinned update'}
-          $test=@'
-          import io,json,studio,updates,sys,os,pathlib
-          u=studio.UPDATER
-          feed=updates.config(u.settings)['feed']
-          raw=pathlib.Path('test-feed.json').read_bytes()
-          doc=json.loads(raw)
-          m=updates.verify(doc,updates.config(u.settings))
-          assert m['version']==sys.argv[1]
-          payload=pathlib.Path(sys.argv[2]).read_bytes()
-          u.current='0.17.5'
-          def down(url):raise OSError('server unavailable')
-          u.transport=down;u._check(); assert u.status()['state']=='error'
-          u.transport=lambda url:io.BytesIO(raw)
-          u._check();assert u.status()['state']=='available'
-          def drop(url):
-              if url==feed:return io.BytesIO(raw)
-              class Partial(io.BytesIO):
-                  def read(self,*args):
-                      if self.tell()>0: raise OSError('interrupted')
-                      return super().read(*args)[:1024]
-              return Partial(payload)
-          for get in [drop, lambda url:io.BytesIO(raw if url==feed else b'X'+payload[1:])]:
-              u.transport=get;u._check();u._download(u.manifest)
-              print('fault outcome',u.status()['state'])
-              assert u.status()['state']!='ready' and not u.path(m).exists()
-          doc['release']['notes']='altered'
-          u.transport=lambda url:io.BytesIO(json.dumps(doc).encode())
-          u._check();assert u.status()['state']=='error'
-          u.transport=lambda url:io.BytesIO(raw if url==feed else payload)
-          u._check();u._download(u.manifest)
-          assert u.status()['state']=='ready' and updates.verified_setup(u.path(m),m)
-          print('PASS outage, interruption, same-size corruption, signature rejection and verified retry',u.path(m).name)
-          u.path(m).unlink()
-          '@
-          $test | & "$root\ai\python.exe" -B -X utf8 - 0.17.6 "current.exe"
-          if($LASTEXITCODE){throw 'Transport fault check failed'}
-          if((Get-FileHash $delta).Hash -ne '51EFECAC24B5F66A7E55556C5D4FE6D9A4EFB4B3463E77142DE3A4BDDC61065D'){ throw 'Wrong candidate' }
-          $launch="$root\ARC Launcher.exe"
-          Set-Content "$root\saved.arc.json" 'keep' -NoNewline
-          $runtime=Get-Item "$root\ai\pythonw.exe"
-          $stamp=$runtime.LastWriteTimeUtc
-          $old=(Get-FileHash "$root\ARC.html").Hash
-          $stream=[IO.File]::Open("$root\ai\updates.py",'Open','Read','Read')
-          try { Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0' 1 } finally { $stream.Close() }
-          if ((Get-FileHash "$root\ARC.html").Hash -ne $old -or (Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne '0.17.6'){throw 'Failed delta left mixed files'}
-          Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
-          Assert-Ready '0.19.0'
-          Invoke-App $launch '/S /verify'
-          if ((Get-Item "$root\ai\pythonw.exe").LastWriteTimeUtc -ne $stamp){throw 'Runtime unexpectedly rewritten'}
-          Invoke-App $launch '/S /rollback'
-          Wait-For { (Select-String 'Recovered 0.17.6' $log).Count -ge 2 }
-          if ((Get-FileHash "$root\ARC.html").Hash -ne $old){ throw 'Rollback did not restore application' }
-          Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
-          Assert-Ready '0.19.0'
-          $ErrorActionPreference='Stop'
-          Get-Content "$root\ai\studio.py" |Where-Object {$_ -match 'lease|preferred|can_install|server_port|desktop-port\.txt'}|ForEach-Object {Write-Host $_.Trim().Substring(0,[Math]::Min($_.Trim().Length,130))}
-          for ($sample=1;$sample -le 8;$sample++){
-          Write-Host "Trial $sample"
-          if($sample -gt 1){Rename-Item "$state\Updates\desktop-port.txt" "previous-$sample.txt"}
-          try {
-            Invoke-App $launch '/S /offline'
-          } finally {
-            Write-Host "Port stored:" (Test-Path "$state\Updates\desktop-port.txt")
-            Write-Host "Lock stored:" (Test-Path "$state\Updates\desktop.lock")
-            if(Test-Path "$state\Updates\desktop-port.txt"){
-              $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
-              try {
-                $res=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-                Write-Host "Result" $res.StatusCode "Version" ([regex]::Match($res.Content,'ARC \d+\.\d+\.\d+')).Value
-              } catch {Write-Host 'Desktop request failed' $_.Exception.GetType().Name}
-            }
-            Write-Host "Installed document" ([regex]::Match((Get-Content "$root\ARC.html" -Raw),'ARC \d+\.\d+\.\d+')).Value
-            if(Test-Path "$state\Updates\desktop-port.txt"){Write-Host "Recorded port" (Get-Content "$state\Updates\desktop-port.txt" -Raw)}
-            try{
-              $f=[IO.File]::Open("$state\Updates\desktop.lock",'Open','ReadWrite','ReadWrite')
-              $f.Lock(0,1);Write-Host 'No active lock';$f.Unlock(0,1)
-            } catch {Write-Host 'Active lock'} finally {if($f){$f.Dispose()}}
-            if (Select-String -Path $log -Pattern 'Startup health check failed' -Quiet){
-             $proc=Get-Process pythonw -ErrorAction SilentlyContinue
-             if($proc){foreach($tcp in Get-NetTCPConnection -OwningProcess $proc.Id -State Listen -ErrorAction SilentlyContinue){
-              $port=$tcp.LocalPort;Write-Host 'Actual port' $port
-              try{$res=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5;Write-Host "Actual server" $res.StatusCode "Version" ([regex]::Match($res.Content,'ARC \d+\.\d+\.\d+')).Value}catch{Write-Host 'No local response'}
-             }}
-            }
-          }
-          Confirm-Launch
-          Stop-TestSession
-          }
-          if ((Get-Content "$root\saved.arc.json" -Raw) -ne 'keep'){throw 'Project changed'}
-          Get-Content $log -Tail 24
-          Write-Host 'PASS locked-file failure, automatic recovery, delta, rollback, relaunch and project preservation'
+          curl.exe -fsSL --retry 3 "https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.18.0/ARC-0.18.0-Setup.exe" -o baseline.exe
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '5D745EA3C4B3478D695F120E603A3CF26202F8421FBBFA0E2CF3E96724BC82CA') { throw 'Baseline mismatch' }
+          $p = Start-Process -FilePath "$pwd\baseline.exe" -ArgumentList '/S' -PassThru
+          if (!$p.WaitForExit(75000) -or $p.ExitCode) { throw 'Install failed' }
+          $root=(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC').InstallLocation
+          @'
+          import inspect,studio
+          fn=inspect.getsource(studio.desktop_server)
+          old='if server.can_install() and server.server_port!=preferred:'
+          assert fn.count(old)==1
+          def exercise():
+              import studio, types, tempfile
+              from pathlib import Path
+              with tempfile.TemporaryDirectory() as tmp:
+                  studio.UPDATER=types.SimpleNamespace(root=Path(tmp))
+                  saved=Path(tmp)/'desktop-port.txt'
+                  preferred=49836
+                  class Server:
+                      def __init__(self,port):
+                          self.server_port=port
+                      def can_install(self):
+                          return True
+                  studio.Server=Server
+                  def primary():
+                      first=studio.desktop_server()
+                      assert first.server_port==preferred
+                      assert saved.exists() and saved.read_text().strip()==str(preferred), 'First preferred port not recorded'
+                      saved.write_text('bogus')
+                      assert studio.desktop_server().server_port==preferred and saved.read_text().strip()==str(preferred)
+                      saved.write_text('53462')
+                      assert studio.desktop_server().server_port==53462 and saved.read_text().strip()=='53462'
+                      print('PASS preferred port, malformed state recovery and retained custom port')
+                  primary()
+                  class Other(Server):
+                      def can_install(self):
+                          return False
+                  studio.Server=Other
+                  def secondary():
+                      saved.unlink()
+                      studio.desktop_server()
+                      assert not saved.exists(), 'Secondary instance overwrote port file'
+                      print('PASS secondary session leaves port unchanged')
+                  secondary()
+          try:
+              exercise()
+          except AssertionError as e:
+              assert 'First preferred port not recorded' in str(e),str(e)
+              print('Reproduced missing first-launch metadata')
+          else: raise AssertionError('Original failure not reproduced')
+          exec(fn.replace(old,'if server.can_install():'),vars(studio))
+          exercise()
+          '@ | & "$root\ai\python.exe" -B -X utf8 -
+          if ($LASTEXITCODE){throw 'Port checks failed'}
