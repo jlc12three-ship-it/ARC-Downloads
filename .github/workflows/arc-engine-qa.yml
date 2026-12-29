@@ -54,26 +54,27 @@ jobs:
           }
           const subj=["a key falling on tile","four knocks on solid oak","two soft taps on glass then one loud knock on wood","a pebble drops into a deep pond","a handful of coins spill on a concrete floor","a slow walk across crunchy snow","quiet rain on a tin roof","wooden door closing gently","heavy steel footsteps","fire crackling","a laser beam","three heavy boot footsteps on wet gravel","boots crunch through dry leaves","knock twice on a hollow wooden door","three taps on glass","one firm knock on a metal door","two fast knocks, a short pause, then three slower taps on the same door","three footsteps on floorboards then two knocks on the door","a single footstep on concrete","slow footsteps on a wooden floor","a sequence of three sharp taps on a ceramic mug","soft rain on a window, no thunder"];
           
-          for(const name of ['generate','core','buildDesign','synth','get','render','parse','settings','plan','validate']){
-           const s=scripts[2];
-           for(const m of s.matchAll(new RegExp('function\\s+'+name+'\\s*\\(([^)]*)\\)\\s*\\{','g'))){
-           let i=m.index+m[0].length;let depth=1;for(;depth>0&&i<s.length;i++){depth+=Number(s[i]==='{')-Number(s[i]==='}')};
-           let f=s.slice(m.index,i);console.log('CALLS',name,m[1],m.index,i,[...new Set([...f.matchAll(/([a-zA-Z_][\w.]+)\(/g)].map(x=>x[1]).filter(x=>!['if','for','Math.max','Math.min'].includes(x)))].slice(0,90).join(' '));
-           }
+          const rep=instrument(html).replace(/(function\s+outlinePlan\(\s*\)\s*\{)/g,'$1 globalThis._ui={Interpretation,Direction,currentSettings,validate,outlinePlan,sceneSynth};');
+          const s=scripts[2];
+          for(const [begin,end,label] of [[1110942,1113304,'core'],[1256790,1260968,'validate'],[1457497,1458150,'synth']]){
+           let body=s.slice(begin,end);console.log('API USE',label,[...body.matchAll(/(?:.*?)(?:Foley\.supports|Foley\.render|Recorded\.render|[.]\bfoley\b|sceneSynth\(|\bcue\b).*/g)].map(m=>m[0].trim().slice(0,160)));
           }
-          browser(instrument(html),async ev=>{
+          browser(rep,async ev=>{
            const test=async js=>{try{console.log('OBS',await ev("JSON.stringify("+js+")"))}catch(e){console.log('ERROR',e.message.slice(0,250))}};
            await test("Object.keys(globalThis).filter(x=>x.startsWith('_'))");
-           await test("Object.fromEntries(Object.entries({..._api,...globalThis._ui}).map(([k,x])=>[k,Object.keys(x)]))");
-           await test("Object.keys(_g('three knocks on a wooden door','One-shot',4,102))");
+           await test("Object.fromEntries(Object.entries(globalThis._ui||{}).map(([k,x])=>[k,Object.keys(x)]))");
+           await test("_api.Recipes.settings()");
+           await test("_api.Synth.types");
+           await test("_api.Materials.types");
            await test("_ui.currentSettings()");
-           await test("_api.Intent.parse('two soft taps on glass then one loud knock on wood',4)");
            await test("_ui.Interpretation.get('two soft taps on glass then one loud knock on wood',4,'One-shot')");
-           await test("_api.ArcMeaning.parse('two soft taps on glass then one loud knock on wood')");
-           await test("_api.Synth.render(_g('three knocks on a wooden door','One-shot',4,102).project.layers[0],4,false,24000) && Object.keys(globalThis._context||{})");
-           await test("Object.keys(_api.Synth.render(_g('three knocks on a wooden door','One-shot',4,102).project.layers[0],4,false,24000))");
-           await test("("+JSON.stringify(subj)+").map(t=>[t,_g(t,'One-shot',4,42).project.layers.map(x=>[x.type,x.start,x.length,x.foley||x.material]),_api.Intent.parse(t,4)?.steps?.map(x=>[x.text,x.count])])");
-           await test("Array.from(document.querySelectorAll('#create button')).map(x=>[x.textContent.trim().slice(0,18),x.id,x.className])");
+           await test("_api.AudioTools.key(_g('footsteps','One-shot',4,42).project,_g('footsteps','One-shot',4,42).project.layers[0])");
+           await test("(()=>{const l=_g('footsteps','One-shot',4,42).project.layers[0];const a=_api.Synth.render(l,4,false,24000);return [Object.keys(_context),_context.n,_context.p,_context.kind,_context.tone,a[0].length,_context.L.length]})()");
+           await test("("+JSON.stringify(subj)+").map(t=>[t,_g(t,'One-shot',4,42).project?.layers.map(x=>[x.type,x.start,x.length,x.foley||x.material]),_api.Intent.parse(t,4)?.items?.map(x=>[x.text,x.start,x.length])])");
+           await test("(()=>{let p=_g('footsteps','One-shot',4,42);return [Object.keys(p.project),p.project.design,p.matched,p.warnings,p.unmatched]})()");
+           await test("Object.keys(_ui.outlinePlan()||{})");
+           await test("_ui.sceneSynth('a gentle knock on oak',2,420,_ui.currentSettings())?.map(x=>[x.type,x.name])");
+           await test("("+JSON.stringify(subj)+").map(t=>{try{let d=_ui.Interpretation.get(t,4,'One-shot');let p=_ui.Interpretation.synth(d,_ui.currentSettings(),54);return [t,p?.layers?.map(x=>x.type),p?.project?.layers?.map(x=>x.type),_ui.Interpretation.active(d)]}catch(e){return e.message}})");
           }).catch(e=>{console.error(e.message);process.exitCode=1})
           '@ | Set-Content -Encoding utf8NoBOM checks.cjs
           node checks.cjs
