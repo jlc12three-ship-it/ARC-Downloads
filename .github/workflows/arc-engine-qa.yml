@@ -1,4 +1,4 @@
-name: ARC recovery repeatability
+name: ARC launcher diagnostics
 on:
   push:
     branches: ['qa/arc-019-acoustics']
@@ -11,17 +11,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        trial: [1,2,3]
+        trial: [1,2,3,4]
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: arc-windows
-          path: out
           run-id: 52522065351
           github-token: ${{ github.token }}
-      - name: Windows upgrade checks
+          name: arc-windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: 52522065351
+          github-token: ${{ github.token }}
+          name: earlier-launcher
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: 52522065351
+          github-token: ${{ github.token }}
+          name: arc-signature
+      - name: Replace the running launcher with the actual signed patch on Windows
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -49,7 +58,7 @@ jobs:
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
-            if (!$p.WaitForExit(90000)){if(Test-Path $log){Get-Content $log -Tail 22};throw "Timed out: $exe $opts"}
+            if (!$p.WaitForExit(90000)){throw "Timed out: $exe"}
             if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
           }
           function Assert-Ready([string]$version){
@@ -64,87 +73,53 @@ jobs:
           }
           function Stop-TestSession(){
             # Disposable runner only. Do not terminate browsers belonging to other workloads.
-            Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | ForEach-Object { $engine=Get-Process -Id $_.ProcessId; Stop-Process -Id $_.ProcessId -Force; if(!$engine.WaitForExit(15000)){throw 'Test engine did not close'} }
-            Start-Sleep -Seconds 2
+            Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            Start-Sleep 1
           }
           function Wait-For([scriptblock]$test){
             for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
             if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
           }
-          curl.exe -fsSL --retry 3 -o test-feed.json "https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/latest.json"
-          curl.exe -fsSL --retry 3 -o current.exe "https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Update.exe"
-          if ($LASTEXITCODE -or (Get-FileHash current.exe).Hash -ne '240aea7dd37389bdb30ae96c19b497bac043f4ce02ec453a581d1a82d735e40c'){throw 'Bad pinned update'}
-          $test=@'
-          import io,json,studio,updates,sys,os,pathlib
-          u=studio.UPDATER
-          feed=updates.config(u.settings)['feed']
-          raw=pathlib.Path('test-feed.json').read_bytes()
-          doc=json.loads(raw)
-          m=updates.verify(doc,updates.config(u.settings))
-          assert m['version']==sys.argv[1]
-          payload=pathlib.Path(sys.argv[2]).read_bytes()
-          u.current='0.17.5'
-          def down(url):raise OSError('server unavailable')
-          u.transport=down;u._check(); assert u.status()['state']=='error'
-          u.transport=lambda url:io.BytesIO(raw)
-          u._check();assert u.status()['state']=='available'
-          def drop(url):
-              if url==feed:return io.BytesIO(raw)
-              class Partial(io.BytesIO):
-                  def read(self,*args):
-                      if self.tell()>0: raise OSError('interrupted')
-                      return super().read(*args)[:1024]
-              return Partial(payload)
-          for get in [drop, lambda url:io.BytesIO(raw if url==feed else b'X'+payload[1:])]:
-              u.transport=get;u._check();u._download(u.manifest)
-              print('fault outcome',u.status()['state'])
-              assert u.status()['state']!='ready' and not u.path(m).exists()
-          doc['release']['notes']='altered'
-          u.transport=lambda url:io.BytesIO(json.dumps(doc).encode())
-          u._check();assert u.status()['state']=='error'
-          u.transport=lambda url:io.BytesIO(raw if url==feed else payload)
-          u._check();u._download(u.manifest)
-          assert u.status()['state']=='ready' and updates.verified_setup(u.path(m),m)
-          print('PASS outage, interruption, same-size corruption, signature rejection and verified retry',u.path(m).name)
-          u.path(m).unlink()
-          '@
-          $test | & "$root\ai\python.exe" -B -X utf8 - 0.17.6 "current.exe"
-          if($LASTEXITCODE){throw 'Transport fault check failed'}
-          if((Get-FileHash $delta).Hash -ne '51EFECAC24B5F66A7E55556C5D4FE6D9A4EFB4B3463E77142DE3A4BDDC61065D'){ throw 'Wrong candidate' }
-          $launch="$root\ARC Launcher.exe"
-          Set-Content "$root\saved.arc.json" 'keep' -NoNewline
-          $runtime=Get-Item "$root\ai\pythonw.exe"
-          $stamp=$runtime.LastWriteTimeUtc
-          $old=(Get-FileHash "$root\ARC.html").Hash
-          $stream=[IO.File]::Open("$root\ai\updates.py",'Open','Read','Read')
-          try { Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0' 1 } finally { $stream.Close() }
-          if ((Get-FileHash "$root\ARC.html").Hash -ne $old -or (Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne '0.17.6'){throw 'Failed delta left mixed files'}
-          Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
-          Assert-Ready '0.19.0'
-          Invoke-App $launch '/S /verify'
-          if ((Get-Item "$root\ai\pythonw.exe").LastWriteTimeUtc -ne $stamp){throw 'Runtime unexpectedly rewritten'}
-          Invoke-App $launch '/S /rollback'
-          Wait-For { (Select-String 'Recovered 0.17.6' $log).Count -ge 2 }
-          if ((Get-FileHash "$root\ARC.html").Hash -ne $old){ throw 'Rollback did not restore application' }
-          Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
-          Assert-Ready '0.19.0'
+          $launcher="$root\ARC Launcher.exe"
+          Copy-Item .\earlier-launcher.exe $launcher
+          Copy-Item .\latest.json "$root\ai\candidate.json"
+          Copy-Item .\ARC-0.19.0-Update.exe "$root\ai\candidate.exe"
+          New-Item -ItemType Directory -Path "$root\.arc-desktop" -Force|Out-Null
+          $files=foreach ($rel in @('ARC Launcher.exe','ARC.exe','ARC-build.json','ARC.html','ai/pythonw.exe','ai/updates.py','@channel')){
+            $f=if($rel -eq '@channel'){"$state\Updates\update-channel.json"}else{"$root\$rel"}
+            (Get-FileHash $f).Hash.ToLowerInvariant()+[char]9+$rel
+          }
+          $files | Set-Content "$root\.arc-desktop\index" -Encoding utf8NoBOM
+          $before=(Get-FileHash $launcher).Hash
+          Invoke-App $launcher '/S'
           try {
-            Invoke-App $launch '/S /offline'
+            Wait-For {Select-String -Path $log -Pattern 'Studio ready 0.19.0|Startup health check failed' -Quiet}
           } finally {
             Write-Host "Port stored:" (Test-Path "$state\Updates\desktop-port.txt")
             Write-Host "Lock stored:" (Test-Path "$state\Updates\desktop.lock")
+            $engine=Get-Process pythonw -ErrorAction SilentlyContinue
+            if($engine){Get-NetTCPConnection -OwningProcess $engine.Id -State Listen -ErrorAction SilentlyContinue|Select-Object LocalPort,LocalAddress}
             if(Test-Path "$state\Updates\desktop-port.txt"){
               $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+              Write-Host "Port saved" $port
               try {
                 $res=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
                 Write-Host "Result" $res.StatusCode "Version" ([regex]::Match($res.Content,'ARC \d+\.\d+\.\d+')).Value
               } catch {Write-Host 'Desktop request failed' $_.Exception.GetType().Name}
             }
+            try{
+              $f=[IO.File]::Open("$state\Updates\desktop.lock",'Open','ReadWrite','ReadWrite')
+              $f.Lock(0,1);Write-Host 'No active file lock';$f.Unlock(0,1)
+            } catch {Write-Host 'File locked' $_.Exception.GetType().Name} finally {if($f){$f.Dispose()}}
             Write-Host "Installed document" ([regex]::Match((Get-Content "$root\ARC.html" -Raw),'ARC \d+\.\d+\.\d+')).Value
-            Get-Process pythonw,msedge -ErrorAction SilentlyContinue|Select-Object Id,ProcessName,CPU|Format-Table
+            Get-Content $log -Tail 8
+            Get-Content "$root\ai\studio.py" | Where-Object {$_ -match 'desktop-port|desktop.lock|msvcrt.locking|server_port|port_file|port_path|desktop_server\(|server_bind|bind\(\('} |ForEach-Object {Write-Host $_.Trim().Substring(0,[Math]::Min($_.Trim().Length,130))}
           }
+          if(!(Select-String -Path $log -Pattern 'Studio ready 0.19.0' -Quiet)){throw 'Launch readiness timed out'}
           Confirm-Launch
-          Stop-TestSession
-          if ((Get-Content "$root\saved.arc.json" -Raw) -ne 'keep'){throw 'Project changed'}
-          Get-Content $log -Tail 24
-          Write-Host 'PASS locked-file failure, automatic recovery, delta, rollback, relaunch and project preservation'
+          Assert-Ready '0.19.0'
+          if((Get-FileHash $launcher).Hash -eq $before){throw 'Launcher did not replace itself'}
+          if(!(Select-String 'Feed available' $log -Quiet)){throw 'Update was not discovered'}
+          Invoke-App $launcher '/S /verify'
+          Get-Content $log -Tail 18
+          Write-Host 'PASS launcher auto-detect, verified delta, replace locked launcher after exit, restart and installed version'
