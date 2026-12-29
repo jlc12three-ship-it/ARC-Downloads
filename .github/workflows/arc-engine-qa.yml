@@ -22,13 +22,45 @@ jobs:
           Copy-Item "$root\ARC.html" .
           @'
           const fs=require('fs'),html=fs.readFileSync('ARC.html','utf8'),scripts=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].map(m=>m[2]);
-          console.log('CHECK',html.length, scripts.map(x=>x.length));
-          for(const [i,s] of scripts.entries()){
-           const fun=[...s.matchAll(/(?:function\s+([\w$]+)\s*\(([^()]{0,100})\)|(?:const|let|var)\s+([\w$]+)\s*=\s*\(?([\w$, ]{0,70})\)?\s*=>)/g)].map(m=>(m[1]||m[3])+'('+(m[2]||m[4])+')');
-           console.log('API',i,fun.join(' ')); 
-           console.log('DOM',i,[...s.matchAll(/(?:window|globalThis|self)\.([a-zA-Z0-9_]+)\s*=/g)].map(m=>m[1]).join(' '));
+          
+          const {spawn}=require('child_process'),path=require("path"),{pathToFileURL}=require("url");
+          const wait=n=>new Promise(r=>setTimeout(r,n));
+          async function browser(html,check){
+           const file=path.resolve("test.html");fs.writeFileSync(file,html);
+           const profile=path.resolve("chrome_tmp_"+Date.now());
+           const app=spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
+           let ws;
+           try{
+             const f=path.join(profile,'DevToolsActivePort');for(let i=0;i<100&&!fs.existsSync(f);i++)await wait(100);
+             const port=fs.readFileSync(f,'utf8').split('\n')[0].trim();
+             let pages=await (await fetch('http://127.0.0.1:'+port+'/json')).json();
+             ws=new WebSocket(pages.find(x=>x.type==='page').webSocketDebuggerUrl);
+             await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=rej});
+             const ids=new Map();let id=0;
+             ws.onmessage=e=>{const msg=JSON.parse(e.data);if(ids.has(msg.id)){ids.get(msg.id)(msg);ids.delete(msg.id)}else if(msg.method==='Runtime.exceptionThrown')console.log('BROWSER ERROR',msg.params.exceptionDetails.exception?.description?.slice(0,400))};
+             const cmd=(method,params={})=>new Promise((r,j)=>{ids.set(++id,m=>m.error?j(Error(m.error.message)):r(m.result));ws.send(JSON.stringify({id,method,params}))});
+             const ev=async expression=>{const m=await cmd("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});if(m.exceptionDetails)throw Error(m.exceptionDetails.exception?.description?.slice(0,500)||m.exceptionDetails.text);return m.result.value};
+             await cmd('Runtime.enable');await cmd('Page.navigate',{url:pathToFileURL(file).href});await wait(1400);
+             await check(ev);
+             await cmd('Browser.close').catch(()=>{});
+           }finally{ws?.close();app.kill();}
           }
-          console.log('FIELDS', [...html.matchAll(/\bid="([\w-]+)"/g)].map(m=>m[1]).join(' '));
+          
+          let report=html.replace(/(function\s+generate\(prompt,kind,duration,seed,options=\{\}\)\s*\{)/g,'$1 globalThis._g=generate;');
+          for(const [i,s] of scripts.entries()){
+           const declarations=[...s.matchAll(/\b(?:const|var|let)\s+([A-Za-z0-9_$]+)\s*=\s*(?:\(\s*(?:\(\s*\)\s*=>|function\b)|\{\s*[\n\r]|Object\.freeze)/g)].map(m=>m[1]);console.log('GROUPS',i,declarations.join(' '));
+           const calls=[...s.matchAll(/([\w$.]+)\s*\((?:c,\s*(?:layer|l)\b|prompt,\s*kind\b|layer,\s*(?:durationSeconds|seconds)\b)/g)].map(m=>m[1]);console.log('HOOKS',i,calls.join(' '));
+          }
+          const mock=String.raw;
+          report=report.replace(/(function\s+core\(layer,durationSeconds,loop=false,sr=48000,outline=null\)\s*\{)/g,'$1 globalThis._core=core;globalThis._render=render;');
+          report=report.replace(/(function\s+buildDesign\(\)\s*\{)/g,'$1 globalThis._bd=buildDesign;');
+          browser(report,async ev=>{
+           console.log('UI',await ev("Array.from(document.querySelectorAll('#create button')).map(x=>[x.textContent.trim().slice(0,30),x.dataset.action])"));
+           console.log('ATTACH',await ev("Object.keys(globalThis).filter(x=>x.startsWith('_'))"));
+           console.log('SAMPLE',await ev("JSON.stringify(globalThis._g?.('three heavy boot footsteps on wet gravel','One-shot',4,1002))?.slice(0,2200)"));
+           console.log('FACTS',await ev("JSON.stringify(['a key falling on tile','four knocks on solid oak','two soft taps on glass then one loud knock on wood','a pebble drops into a deep pond','a handful of coins spill on a concrete floor','a slow walk across crunchy snow','quiet rain on a tin roof','wooden door closing gently','heavy steel footsteps','fire crackling','a laser beam'].map(t=>[t,globalThis._g?.(t,'One-shot',4,42).layers?.map(x=>[x.type,x.name,x.start,x.duration,x.material])]))"));
+          }).catch(e=>{console.error(e.message);process.exitCode=1})
+          
           '@ | Set-Content -Encoding utf8NoBOM checks.cjs
           node checks.cjs
           if ($LASTEXITCODE) { throw 'Engine check failed' }
