@@ -1,0 +1,1272 @@
+name: ARC desktop reset
+on:
+  push:
+    branches: ['qa/arc-desktop-reset', main]
+    paths: ['.github/workflows/arc-desktop.yml']
+permissions:
+  contents: read
+concurrency:
+  group: arc-desktop-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - name: Import the verified public ARC 0.17.6 runtime and plug-in
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Setup.exe'
+          curl.exe -fsSL --retry 3 -o baseline.exe $uri
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '722001229e9be12a1968b4779180859a7ba810e82d9ddba284ac126623fa9eff') { throw 'Baseline failed verification' }
+          $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          function Run-Setup ($exe, $arguments) {
+              $p = Start-Process -FilePath "$pwd\$exe" -ArgumentList $arguments -PassThru
+              if (!$p.WaitForExit(75000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; throw "Setup did not exit" }
+              Write-Host "$exe exit $($p.ExitCode)"
+              if ($p.ExitCode) { throw 'Setup failed' }
+          }
+          python -c "from pathlib import Path; f=Path('baseline.exe').read_bytes(); Path('foundation.exe').write_bytes(f.split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_BEGIN',1)[1].split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_END',1)[0])"
+          if ($LASTEXITCODE -or (Get-FileHash foundation.exe).Hash -ne '2ec4f3be7e4e19bb626ece437517f13a868f3f90d44d7c06b94ccb90dd136634') { throw 'Unexpected foundation' }
+          Run-Setup 'foundation.exe' '/S /LOCALAI=0'
+          Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
+          @'
+          using System;
+          using System.IO;
+          using System.IO.Compression;
+          using System.Linq;
+          using System.Diagnostics;
+          using System.Reflection;
+          using System.Security.Cryptography;
+          using System.Collections.Generic;
+          using System.Windows.Forms;
+          using System.Drawing;
+          using System.Drawing.Drawing2D;
+          using System.Runtime.InteropServices;
+          using System.Threading;
+          using System.Threading.Tasks;
+          using System.Text;
+          using System.Text.RegularExpressions;
+          using Microsoft.Win32;
+          [assembly:AssemblyVersion("0.18.0.0")]
+          [assembly:AssemblyFileVersion("0.18.0.0")]
+          [assembly:AssemblyProduct("ARC")]
+          [assembly:AssemblyCompany("Oddworks")]
+          class Shell : Form {
+           const string Release="0.18.0", Product="ARC Launcher.exe", Unkey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC";
+           const string ChannelHash="4306b806980ace52e828971d16b6a552e2233e89b582b481b8a49f16b4aa2f14";
+           static string Local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+           static string State=Path.Combine(Local,@"Oddwave Audio\ARC"), Feed=Path.Combine(State,@"Updates\update-channel.json");
+           static string Vst=Path.Combine(Local,@"Programs\Common\VST3\ARC Play.vst3\Contents\x86_64-win\ARC Play.vst3");
+           static string Home=Path.Combine(Local,@"Programs\Oddwave Audio\ARC");
+           static string Docs=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), StartMenu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Oddwave Audio");
+           static string LogDir=Path.Combine(State,"Logs"), LogFile=Path.Combine(LogDir,"Desktop.log");
+           static string Root, Me=Application.ExecutablePath;
+           static string[] Args=Environment.GetCommandLineArgs().Skip(1).ToArray();
+           static bool IsSetup=Assembly.GetExecutingAssembly().GetManifestResourceNames().Contains("files.zip"), Quiet=Has("/S"), PatchMode=Has("/UPDATE=1"), VST, Desk;
+           static bool Has(string opt){return Args.Contains(opt,StringComparer.OrdinalIgnoreCase);}
+           static string Get(string opt){string v=Args.FirstOrDefault(a=>a.StartsWith(opt,StringComparison.OrdinalIgnoreCase));return v==null?"":v.Substring(opt.Length);}
+           static string Q(string s){return "\""+s+"\"";}
+           static string R(string p){return Path.Combine(Root,p);}
+           static string Work {get{return R(".arc-desktop");}}
+           static string M(string p){return Path.Combine(Work,p);}
+           static string Read(string path){return File.Exists(path)?File.ReadAllText(path).Trim():"";}
+           static string Installed(){return Regex.Match(Read(R("ARC-build.json")),"\"version\"\\s*:\\s*\"([0-9.]+)\"").Groups[1].Value;}
+           static string Reg(string k,string def){return Convert.ToString(Registry.GetValue(@"HKEY_CURRENT_USER\"+Unkey,k,def)??def);}
+           static void Log(string msg){
+             try{Directory.CreateDirectory(LogDir);if(File.Exists(LogFile)&&new FileInfo(LogFile).Length>2097152){File.Copy(LogFile,LogFile+".1",true);File.Delete(LogFile);}
+                 File.AppendAllText(LogFile,DateTime.Now.ToString("s")+"   "+Release+"   "+msg+Environment.NewLine);}catch{}
+           }
+           static string Hash(string p){if(!File.Exists(p))return "";using(var f=File.Open(p,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(f)).Replace("-","").ToLowerInvariant();}
+           static void Ensure(bool ok,string err){if(!ok)throw new InvalidOperationException(err);}
+           static void Safe(string p){
+             for(string d=Path.GetFullPath(p);d!=null;d=Path.GetDirectoryName(d))
+               if(Directory.Exists(d)||File.Exists(d))Ensure((File.GetAttributes(d)&FileAttributes.ReparsePoint)==0,"Choose a folder without links or junctions.");
+           }
+           static string Target(string rel){
+             if(rel=="@channel")return Feed;if(rel=="@vst")return Vst;
+             Ensure(!String.IsNullOrEmpty(rel)&&!Path.IsPathRooted(rel)&&!rel.Contains(":")&&!rel.Contains("\\")&&!rel.Split('/').Any(s=>s==""||s==".."||s=="."||s.EndsWith(" ")||s.EndsWith(".")),"Invalid package path");
+             string dest=Path.GetFullPath(R(rel));Ensure(dest.StartsWith(Root+@"\",StringComparison.OrdinalIgnoreCase),"Invalid file location");return dest;
+           }
+           static Dictionary<string,string> Catalog(string text){
+              var map=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+              foreach(string line in text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)){
+                var s=line.Split('\t');Ensure(s.Length==2&&Regex.IsMatch(s[0],"^[a-f0-9]{64}$"),"Invalid installation index");Target(s[1]);map.Add(s[1],s[0]);}
+              Ensure(map.ContainsKey(Product)&&map.ContainsKey("ARC.exe")&&map.ContainsKey("ARC-build.json")&&map.ContainsKey("ai/pythonw.exe")&&map["@channel"]==ChannelHash,"Incomplete installation index");
+              return map;
+           }
+           static void Write(string path,string data){
+              Directory.CreateDirectory(Path.GetDirectoryName(path));string tmp=path+"."+Guid.NewGuid().ToString("N");File.WriteAllText(tmp,data,new UTF8Encoding(false));AtomicMove(tmp,path);
+           }
+           static void AtomicMove(string tmp,string dst){if(File.Exists(dst))File.Replace(tmp,dst,null,true);else File.Move(tmp,dst);}
+           static bool Active(){
+              string f=Path.Combine(State,@"Updates\desktop.lock");if(!File.Exists(f))return false;
+              try{using(var l=new FileStream(f,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite)){l.Lock(0,1);l.Unlock(0,1);}return false;}catch(IOException){return true;}
+           }
+           static void RequireClosed(){Ensure(!Active(),"Save your work and close ARC before continuing. Allow its local engine to finish.");}
+           static void Link(string path,string file){
+             Directory.CreateDirectory(Path.GetDirectoryName(path));
+             dynamic w=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+             if(File.Exists(path)){
+                dynamic old=w.CreateShortcut(path);string t=old.TargetPath;
+                if(!String.Equals(Path.GetDirectoryName(t),Root,StringComparison.OrdinalIgnoreCase))return;
+                if(file==null){File.Delete(path);return;}
+             }
+             if(file==null)return;
+             dynamic l=w.CreateShortcut(path);l.TargetPath=R(file);l.WorkingDirectory=Root;l.IconLocation=R("ARC.exe")+",0";l.Save();
+           }
+           static void Register(){
+             using(var k=Registry.CurrentUser.CreateSubKey(Unkey)){
+               k.SetValue("InstallLocation",Root);k.SetValue("DisplayName","ARC");k.SetValue("Publisher","Oddworks");
+               k.SetValue("DisplayVersion",Installed());k.SetValue("DisplayIcon",R("ARC.exe"));
+               k.SetValue("InstalledVST3",VST?1:0);k.SetValue("InstalledShortcut",Desk?1:0);
+               k.SetValue("UninstallString",Q(R(Product))+" /uninstall");k.SetValue("QuietUninstallString",Q(R(Product))+" /uninstall /S");k.SetValue("NoModify",1);k.SetValue("NoRepair",0);k.SetValue("ModifyPath",Q(R(Product))+" /tools");
+             }
+             Link(Path.Combine(Docs,"Oddwave ARC.lnk"),Desk?Product:null);
+             Link(Path.Combine(StartMenu,"ARC.lnk"),Product);Link(Path.Combine(StartMenu,"ARC Listening Room.lnk"),"ARC-Listening-Room.html");
+           }
+           static void RememberBase(Dictionary<string,string> files){
+              if(File.Exists(M("repair-base.zip"))||Directory.GetFiles(Work,"repair-*.zip").Length!=0)return;
+              string tmp=M("base-"+Guid.NewGuid().ToString("N")+".tmp");
+              try{
+                 using(var z=ZipFile.Open(tmp,ZipArchiveMode.Create))
+                   foreach(var kv in files)if(Included(kv.Key)&&File.Exists(Target(kv.Key)))z.CreateEntryFromFile(Target(kv.Key),kv.Key,CompressionLevel.Fastest);
+                 AtomicMove(tmp,M("repair-base.zip"));
+              }finally{if(File.Exists(tmp))File.Delete(tmp);}
+           }
+           static bool Included(string name){return name!="@vst"||VST;}
+           static string CopyOut(ZipArchiveEntry e,string dest,string expected){
+             Safe(dest);Directory.CreateDirectory(Path.GetDirectoryName(dest));string tmp=dest+".arc-"+Guid.NewGuid().ToString("N");
+             try{using(var input=e.Open())using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write)){input.CopyTo(f);f.Flush(true);}
+               Ensure(Hash(tmp)==expected,"Integrity check failed for "+e.FullName);AtomicMove(tmp,dest);return dest;
+             }finally{if(File.Exists(tmp))File.Delete(tmp);}
+           }
+           static void ClearOwned(string dir){
+              if(!Directory.Exists(dir))return;Safe(dir);
+              foreach(string name in new[]{"journal","index","version","complete"}){string f=Path.Combine(dir,name);if(File.Exists(f))File.Delete(f);}
+              foreach(string f in Directory.GetFiles(dir,"*.bak"))if(Regex.IsMatch(Path.GetFileName(f),@"^[0-9]+\.bak$"))File.Delete(f);
+              if(!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir);
+           }
+           static void Restore(string dir,bool manual){
+             Safe(dir);Ensure(File.Exists(Path.Combine(dir,"journal")),"There is no previous installation to restore.");
+             string prev=Read(Path.Combine(dir,"version"));
+             if(manual)Ensure(prev!="","No earlier version was installed.");
+             foreach(string line in File.ReadAllLines(Path.Combine(dir,"journal")).Reverse()){
+                var fields=line.Split('\t');if(fields.Length!=4)continue;
+                string dest=Target(fields[0]);Safe(dest);string h=Hash(dest);if(h==fields[1])continue;
+                Ensure(h==""||h==fields[2],"File changed after installation. Preserve it before recovery: "+fields[0]);
+                if(fields[1]==""){if(File.Exists(dest))File.Delete(dest);continue;}
+                Ensure(Regex.IsMatch(fields[3],@"^\d+\.bak$"),"Bad recovery record");
+                string src=Path.Combine(dir,fields[3]);Ensure(Hash(src)==fields[1],"Damaged recovery file");
+                string temp=dest+Guid.NewGuid().ToString("N");File.Copy(src,temp);AtomicMove(temp,dest);
+             }
+             string original=Read(Path.Combine(dir,"index"));if(original=="")File.Delete(M("index"));else Write(M("index"),original);
+             if(prev==""&&String.Equals(Reg("InstallLocation",""),Root,StringComparison.OrdinalIgnoreCase)){
+                 Link(Path.Combine(Docs,"Oddwave ARC.lnk"),null);Link(Path.Combine(StartMenu,"ARC.lnk"),null);Link(Path.Combine(StartMenu,"ARC Listening Room.lnk"),null);
+                 Registry.CurrentUser.DeleteSubKeyTree(Unkey,false);
+             }
+             if(prev!=""){
+                if(File.Exists(R(Product)))Register();
+                else{using(var k=Registry.CurrentUser.CreateSubKey(Unkey)){
+                  k.SetValue("DisplayVersion",prev);k.SetValue("UninstallString",Q(R("Uninstall.exe")));k.SetValue("QuietUninstallString",Q(R("Uninstall.exe"))+" /S");k.SetValue("Publisher","Oddwave Audio");k.SetValue("NoRepair",1);k.DeleteValue("ModifyPath",false);}
+                  Link(Path.Combine(StartMenu,"ARC.lnk"),"ARC.exe");if(Desk)Link(Path.Combine(Docs,"Oddwave ARC.lnk"),"ARC.exe");}
+             }
+             if(prev=="")Write(M("removed"),"ARC");else Write(M("hold"),Release);File.Delete(M("trial"));ClearOwned(dir);Log("Recovered "+prev);
+           }
+           static void Recover(){if(File.Exists(M(@"pending\journal"))){RequireClosed();Restore(M("pending"),false);}}
+           static void Install(){
+             RequireClosed();Safe(Root);Safe(Work);Safe(Feed);
+             string reg=Reg("InstallLocation","");
+             Ensure(reg==""||String.Equals(Path.GetFullPath(reg).TrimEnd('\\'),Root,StringComparison.OrdinalIgnoreCase),"ARC is already registered in another folder. Use its current location.");
+             Ensure(Root.Length<130 && Root.Length>3 && !Root.StartsWith(@"\\") && !Root.StartsWith(State,StringComparison.OrdinalIgnoreCase),"Choose a short local Programs folder.");
+             Directory.CreateDirectory(Root);
+             Ensure(reg!=""||!Directory.EnumerateFileSystemEntries(Root).Any()||File.Exists(M("removed"))||File.Exists(M(@"pending\journal")),"Choose a new, empty folder to keep existing files safe.");
+             Directory.CreateDirectory(Work);Recover();
+             string old=Installed();if(old!="")Ensure(new Version(old)<=new Version(Release),"ARC will not install an older build.");
+             if(PatchMode)Ensure(old!=""&&reg!="","Update requires an existing ARC installation.");
+             string dir=M("pending");ClearOwned(dir);Directory.CreateDirectory(dir);
+             using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("files.zip"))
+             using(var z=new ZipArchive(stream,ZipArchiveMode.Read)){
+               string index;using(var reader=new StreamReader(z.GetEntry("_index").Open()))index=reader.ReadToEnd();
+               var files=Catalog(index);
+               var changed=new List<string>();
+               foreach(var kv in files)if(Included(kv.Key)){
+                 string dest=Target(kv.Key);if(Hash(dest)==kv.Value)continue;
+                 if(kv.Key=="@vst"&&File.Exists(dest))Ensure(old!=""&&Reg("InstalledVST3","0")=="1","An existing plug-in is installed. Clear ARC Play VST3 to keep it.");
+                 Ensure(z.GetEntry(kv.Key)!=null,"ARC needs a full repair. Open Diagnostics and choose Repair.");
+                 Safe(dest);changed.Add(kv.Key);
+               }
+               if(z.GetEntry("ai/pythonw.exe")==null)RememberBase(files);
+               Write(Path.Combine(dir,"version"),old);Write(Path.Combine(dir,"index"),Read(M("index")));Write(Path.Combine(dir,"journal"),"");
+               try{
+                 int seq=0;
+                 foreach(string name in changed){
+                   string dest=Target(name),before=Hash(dest),backup=(++seq)+".bak";
+                   if(before!="")File.Copy(dest,Path.Combine(dir,backup));
+                   File.AppendAllText(Path.Combine(dir,"journal"),String.Join("\t",name,before,files[name],backup)+"\n",new UTF8Encoding(false));
+                   CopyOut(z.GetEntry(name),dest,files[name]);
+                 }
+                 Ensure(Installed()==Release,"The product version did not match this setup.");
+                 Write(M("index"),index);Register();
+                 string cache=M("repair-"+Release+".zip");
+                 if(!File.Exists(cache)||z.GetEntry("ai/pythonw.exe")!=null){
+                   stream.Position=0;string tmp=cache+".tmp";using(var save=File.Create(tmp))stream.CopyTo(save);AtomicMove(tmp,cache);
+                 }
+                 if(old!=Release&&old!=""){Write(M("trial"),Release);ClearOwned(M("previous"));Directory.Move(dir,M("previous"));}
+                 else ClearOwned(dir);
+                 File.Delete(M("removed"));File.Delete(M("hold"));
+                 Log("Verified "+files.Count+" entries. Changed "+changed.Count+". Installed "+Release+" at "+Root);
+               }catch{Restore(dir,false);throw;}
+             }
+           }
+          
+           static void Check(bool repair){
+              var map=Catalog(Read(M("index")));
+              int bad=0;
+              var archives=new List<ZipArchive>();
+              try{
+                foreach(var kv in map)if(Included(kv.Key)){
+                  string dest=Target(kv.Key);
+                  if(Hash(dest)==kv.Value)continue;
+                  Log("Mismatch "+kv.Key);bad++;
+                  if(!repair)throw new InvalidDataException("ARC needs repair. Open Diagnostics and select Repair.");
+                  if(archives.Count==0)foreach(string f in Directory.GetFiles(Work,"repair-*.zip").OrderByDescending(File.GetLastWriteTimeUtc))archives.Add(ZipFile.OpenRead(f));
+                  bool found=false;
+                  foreach(var zip in archives){
+                    var entry=zip.GetEntry(kv.Key);if(entry==null)continue;
+                    try{CopyOut(entry,dest,kv.Value);found=true;break;}catch(InvalidOperationException){}
+                  }
+                  Ensure(found,"Offline cache cannot restore "+kv.Key+". Run the verified full setup for this version.");
+                }
+                if(repair)Register();
+                Log("Checked installation, "+bad+" mismatches");
+              }finally{foreach(var z in archives)z.Dispose();}
+           }
+           static void Remove(){
+             RequireClosed();Safe(Work);
+             var map=Catalog(Read(M("index")));
+             foreach(var kv in map)if(Included(kv.Key)&&kv.Key!="@channel"){
+               string f=Target(kv.Key);Safe(f);if(Hash(f)==kv.Value)File.Delete(f);
+             }
+             foreach(string link in new[]{Path.Combine(Docs,"Oddwave ARC.lnk"),Path.Combine(StartMenu,"ARC.lnk"),Path.Combine(StartMenu,"ARC Listening Room.lnk")})Link(link,null);
+             ClearOwned(M("previous"));ClearOwned(M("pending"));
+             foreach(string f in Directory.GetFiles(Work,"repair-*.zip"))if(Path.GetFileName(f)=="repair-base.zip"||Regex.IsMatch(Path.GetFileName(f),@"^repair-\d+\.\d+\.\d+\.zip$"))File.Delete(f);
+             foreach(string f in new[]{"index","trial","hold"})File.Delete(M(f));
+             Write(M("removed"),"ARC");
+             Registry.CurrentUser.DeleteSubKeyTree(Unkey,false);Log("Uninstalled managed files. User content retained.");
+           }
+           static Process Start(string exe,string args,string dir){
+             return Process.Start(new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=dir});
+           }
+           static void CopyHelper(string opt){
+             string dir=Path.Combine(State,"Maintenance",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
+             string temp=Path.Combine(dir,Product);File.Copy(Me,temp);Ensure(Hash(temp)==Hash(Me),"Recovery helper copy failed");
+             Start(temp,opt+" /helper /parent="+Process.GetCurrentProcess().Id+(Quiet?" /S":""),dir);
+           }
+           static void WaitParent(){
+              int id;if(!Int32.TryParse(Get("/parent="),out id))return;
+              try{using(var p=Process.GetProcessById(id))Ensure(p.WaitForExit(30000),"Close the previous launcher first.");}catch(ArgumentException){}
+           }
+           static string Python(string expr,int seconds){
+              string ai=R("ai");var pi=new ProcessStartInfo(Path.Combine(ai,"python.exe"),"-B -X utf8 -c "+Q(expr)){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=ai,RedirectStandardOutput=true,RedirectStandardError=true};
+              using(var p=Process.Start(pi)){
+                 var stdout=p.StandardOutput.ReadToEndAsync();var stderr=p.StandardError.ReadToEndAsync();
+                 if(!p.WaitForExit(seconds*1000)){try{p.Kill();}catch{}throw new TimeoutException("ARC could not reach the update service.");}
+                 Ensure(p.ExitCode==0,"The local runtime check failed. Use Repair in Diagnostics.");
+                 return stdout.Result.Trim();
+              }
+           }
+           static string Lookup(bool download,string expected){
+             Ensure(Hash(Feed)==ChannelHash,"ARC publisher settings need repair.");
+             string start="import studio,updates;u=studio.UPDATER;u._check();s=u.status();";
+             string code=download?"assert s['state']=='available' and s['version']=='"+new Version(expected)+"';m=u.manifest;u._download(m);p=u.path(m);assert u.status()['state']=='ready' and updates.verified_setup(p,m);print(m['sha256']+'|'+p.name)":"print(s['state']+'|'+(s['version'] or '')+'|'+str(s['size']))";
+             return Python(start+code,download?600:12);
+           }
+           static string PortFile=Path.Combine(State,@"Updates\desktop-port.txt");
+           static bool Online(string version){
+              int port;if(!Int32.TryParse(Read(PortFile),out port)||port<1024||port>65535)return false;
+              try{
+                 var r=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("http://127.0.0.1:"+port+"/");r.Proxy=null;r.AllowAutoRedirect=false;r.Timeout=1500;r.ReadWriteTimeout=1800;
+                 using(var res=r.GetResponse())using(var sr=new StreamReader(res.GetResponseStream()))return sr.ReadToEnd().Contains("ARC "+version);
+              }catch{return false;}
+           }
+           static void Launch(){
+              string v=Installed();bool existing=Active();
+              if(existing&&Online(v)){Log("Existing ARC instance available");return;}
+              Ensure(!existing,"ARC is still running. Return to its window or close it first.");
+              Start(R("ARC.exe"),"",Root);
+              for(int n=0;n<60;n++){Thread.Sleep(350);if(Active()&&Online(v)){File.Delete(M("trial"));Log("Studio ready "+v);return;}}
+              Log("Startup health check failed "+v);
+              if(File.Exists(M("trial"))&&!Active()&&File.Exists(M(@"previous\journal"))){CopyHelper("/rollback /resume");return;}
+              throw new Exception("ARC did not respond. Open Diagnostics to repair or restore the previous build.");
+           }
+           static void RunHelper(){
+              WaitParent();RequireClosed();Recover();
+              if(Has("/uninstall"))Remove();
+              if(Has("/repair")){Check(true);if(!Quiet)MessageBox.Show("ARC files and shortcuts verified.","ARC");}
+              if(Has("/rollback")){Restore(M("previous"),true);if(!Quiet&&!Has("/resume"))MessageBox.Show("The previous build has been restored.","ARC");}
+              if(Has("/resume"))Start(R("ARC.exe"),"",Root);
+           }
+           static void Error(Exception ex){Log("Error "+ex.GetType().Name+" "+ex.Message);if(!Quiet)MessageBox.Show(ex.Message+"\n\n"+LogFile,"ARC",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+           [STAThread] static int Main(){
+             try{
+               Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+               Application.ThreadException+=(s,e)=>Error(e.Exception);
+               Root=Path.GetFullPath((IsSetup||Has("/helper"))?Reg("InstallLocation",Home):Path.GetDirectoryName(Me)).TrimEnd('\\');
+               if(IsSetup&&!PatchMode&&Get("/DIR=")!="")Root=Path.GetFullPath(Get("/DIR=")).TrimEnd('\\');
+               VST=Reg("InstalledVST3","1")=="1";Desk=Reg("InstalledShortcut","1")=="1";
+               if(IsSetup&&Has("/NOVST")&&Installed()=="")VST=false;
+               WaitParent();
+               using(var guard=new Mutex(false,@"Local\Oddworks.ARC.Desktop")){
+                 try{Ensure(guard.WaitOne(3500),"ARC maintenance is already running.");}catch(AbandonedMutexException){}
+                 Log((IsSetup?"Setup ":"Launcher ")+Root);
+                 try{
+                   if(Has("/helper")){Ensure(Reg("InstallLocation","")==Root,"ARC installation not found");RunHelper();return 0;}
+                   if(!IsSetup&&(Has("/repair")||Has("/rollback")||Has("/uninstall"))){
+                     if(!Quiet&&MessageBox.Show(Has("/uninstall")?"Remove ARC and its managed plug-in? Your projects, preferences and models will be kept.":Has("/rollback")?"Restore the previous ARC build?":"Verify and repair ARC files and shortcuts?","ARC",MessageBoxButtons.YesNo)!=DialogResult.Yes)return 0;
+                     RequireClosed();CopyHelper(Has("/repair")?"/repair":Has("/rollback")?"/rollback":"/uninstall");return 0;
+                   }
+                   if(IsSetup&&Quiet){Install();if(Has("/auto"))Start(R(Product),"/offline /parent="+Process.GetCurrentProcess().Id,Root);return 0;}
+                   if(!IsSetup&&Has("/verify")){Check(false);return 0;}
+                   if(!IsSetup&&Has("/checkonly")){Check(false);Log("Feed "+Lookup(false,""));return 0;}
+                   if(!IsSetup&&File.Exists(M(@"pending\journal"))){CopyHelper("/resume");return 0;}
+                   Application.Run(new Shell());
+                 }finally{guard.ReleaseMutex();}
+               }
+               return 0;
+             }catch(Exception e){
+               Error(e);
+               if(IsSetup&&Has("/auto")&&File.Exists(R(Product))&&!Active()){Write(M("hold"),Release);Start(R(Product),"/offline",Root);}
+               return 1;
+             }
+           }
+          
+          static void Poster(Graphics g){
+            GraphicsState state=g.Save();
+            g.SetClip(new Rectangle(0,0,352,560),CombineMode.Intersect);g.SmoothingMode=SmoothingMode.AntiAlias;
+            g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            Color amber=Color.FromArgb(255,151,53),mint=Color.FromArgb(92,218,155),ivory=Color.FromArgb(251,246,229);
+            using(var bg=new LinearGradientBrush(new Point(0,0),new Point(352,560),Color.FromArgb(32,31,28),Color.FromArgb(9,15,16)))g.FillRectangle(bg,0,0,352,560);
+            for(int side=0;side<2;side++)using(var halo=new GraphicsPath()){
+              halo.AddEllipse(side*244-178,64+side*40,460,400);
+              using(var glow=new PathGradientBrush(halo)){glow.CenterColor=Color.FromArgb(42,side==0?amber:mint);glow.SurroundColors=new[]{Color.Transparent};g.FillPath(glow,halo);}
+            }
+            using(var spectrum=new LinearGradientBrush(new Point(0,0),new Point(352,0),amber,mint)){
+              spectrum.InterpolationColors=new ColorBlend{Colors=new[]{Color.FromArgb(248,91,37),Color.FromArgb(255,200,77),mint},Positions=new[]{0f,.45f,1f}};
+              var wave=new PointF[181];
+              for(int i=0;i<56;i++){
+                double t=i/55.0;
+                for(int j=0;j<wave.Length;j++){double x=j*2-4,a=(x-176)/117;double y=226+93*t+107*Math.Exp(-a*a)*Math.Sin(x*.032-t*4.3)+17*Math.Cos(x*.048+t*3);wave[j]=new PointF((float)x,(float)y);}
+                using(var pen=new Pen(spectrum,i%11==0?1.5f:.55f))g.DrawLines(pen,wave);
+              }
+            }
+            for(int i=0;i<3;i++)using(var b=new SolidBrush(new[]{amber,Color.Gold,mint}[i])){
+              int x=29+i*5,y=37+i*11;g.FillPolygon(b,new[]{new Point(x,y+8),new Point(x+6,y),new Point(x+34,y),new Point(x+28,y+8)});
+            }
+            using(var ink=new SolidBrush(ivory))
+            using(var small=new Font("Segoe UI",11,FontStyle.Bold,GraphicsUnit.Pixel))
+            using(var logo=new Font("Segoe UI",37,FontStyle.Bold,GraphicsUnit.Pixel))
+            using(var title=new Font("Segoe UI",24,FontStyle.Regular,GraphicsUnit.Pixel)){
+              g.DrawString("ARC",logo,ink,77,26);g.DrawString("O D D W O R K S",small,ink,29,446);g.DrawString("Acoustic Rendering\n& Creation",title,ink,26,472);
+            }
+            g.Restore(state);
+          }
+           Color accent=Color.FromArgb(255,177,71),ink=Color.FromArgb(248,247,239),muted=Color.FromArgb(180,182,171);
+           bool busy=false,pause=false,done=false;
+           Label title,detail,target,pathLabel,bar;Button go,tools,check;CheckBox desk,vst,model;
+           float scale;
+           [DllImport("user32.dll")] static extern bool ReleaseCapture();
+           [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,IntPtr l);
+           protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);e.Graphics.ScaleTransform(scale,scale);Poster(e.Graphics);}
+           T Place<T>(T c,int x,int y,int w,int h,string label,int size,Color fg,bool bold) where T:Control{
+             c.SetBounds(x,y,w,h);c.Text=label;c.ForeColor=fg;c.Font=new Font("Segoe UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);
+             Controls.Add(c);return c;
+           }
+           Label Txt(string t,int x,int y,int w,int h,int sz,Color color,bool strong=false){
+              var c=Place(new Label(),x,y,w,h,t,sz,color,strong);c.UseMnemonic=false;c.TextAlign=ContentAlignment.MiddleLeft;c.AutoEllipsis=true;return c;
+           }
+           Button Btn(string t,int x,int y,int w,int h,Action a,bool primary=false){
+             var c=Place(new Button(),x,y,w,h,t,14,primary?BackColor:ink,true);c.FlatStyle=FlatStyle.Flat;c.FlatAppearance.BorderSize=primary?0:1;
+             c.FlatAppearance.BorderColor=Color.FromArgb(65,66,59);c.BackColor=primary?accent:Color.FromArgb(32,33,29);c.Cursor=Cursors.Hand;
+             c.Click+=(s,e)=>{pause=true;a();};return c;
+           }
+           Shell(){
+             Text=IsSetup?"ARC Setup":"ARC";Icon=Icon.ExtractAssociatedIcon(Me);AutoScaleMode=AutoScaleMode.None;
+             DoubleBuffered=true;BackColor=Color.FromArgb(21,22,19);FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.CenterScreen;
+             ClientSize=new Size(880,560);using(var gr=CreateGraphics())scale=Math.Min(gr.DpiX/96f,Math.Min(Screen.PrimaryScreen.WorkingArea.Width/890f,Screen.PrimaryScreen.WorkingArea.Height/570f));
+             MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left){ReleaseCapture();SendMessage(Handle,161,(IntPtr)2,IntPtr.Zero);}};
+             Btn("–",768,16,34,29,()=>WindowState=FormWindowState.Minimized);
+             Btn("×",808,16,34,29,Close);
+             Txt("A R C     /     W I N D O W S    X 6 4",390,18,355,25,11,accent,true);
+             title=Txt(IsSetup?"Install ARC":"Starting ARC",390,57,452,48,30,ink,true);
+             detail=Txt(IsSetup?"Choose where ARC and its audio engine will be installed.":"Preparing the local audio engine.",390,108,452,53,15,muted);
+             Txt("INSTALLED",390,178,202,22,12,accent,true);Txt("TARGET",615,178,221,22,12,accent,true);
+             string v=Installed();Txt(v==""?"New installation":v,390,202,205,28,18,ink,true);target=Txt(Release,615,202,224,28,18,ink,true);
+             Txt("INSTALL LOCATION",390,247,242,24,12,accent,true);
+             pathLabel=Txt(Root,390,273,IsSetup?348:452,39,14,ink);new ToolTip().SetToolTip(pathLabel,Root);
+             if(IsSetup){
+               var browse=Btn("Browse",751,273,91,38,()=>{using(var dlg=new FolderBrowserDialog()){dlg.Description="Choose a parent folder for ARC";if(dlg.ShowDialog()==DialogResult.OK){Root=Path.Combine(dlg.SelectedPath,"ARC");pathLabel.Text=Root;}}});
+               browse.Enabled=Reg("InstallLocation","")=="";
+               desk=Place(new CheckBox(),390,338,224,28,"Desktop shortcut",14,ink,false);desk.Checked=Desk;
+               vst=Place(new CheckBox(),620,338,222,28,"ARC Play VST3",14,ink,false);vst.Checked=VST;vst.Enabled=v=="";
+               model=Place(new CheckBox(),390,373,452,28,"Set up Local AI   ·   optional 1.20 GB download",14,ink,false);model.Checked=false;
+               Btn("Model licence",390,411,166,32,()=>Process.Start("https://stability.ai/community-license-agreement"));
+             }else{
+               Txt("STARTUP",390,337,250,25,12,accent,true);
+               Txt("Hold Shift on launch to pause and open Diagnostics.",390,366,452,44,14,muted);
+             }
+             Txt("",390,457,452,4,10,ink).BackColor=Color.FromArgb(57,58,51);bar=Txt("",390,457,1,4,10,ink);bar.BackColor=accent;bar.BringToFront();
+             tools=Btn(IsSetup?"Cancel":"Diagnostics",390,483,IsSetup?182:129,48,()=>{if(IsSetup)Close();else Diagnostics();});
+             check=Btn("Check for updates",529,483,165,48,()=>Run(false));check.Visible=!IsSetup;
+             go=Btn(IsSetup?"Install ARC":"Open ARC",IsSetup?584:704,483,IsSetup?258:138,48,()=>Run(true),true);
+             if(scale!=1f){foreach(Control c in Controls)c.Font=new Font("Segoe UI",c.Font.Size*scale,c.Font.Style,GraphicsUnit.Pixel);Scale(new SizeF(scale,scale));}
+             FormClosing+=(s,e)=>{if(busy)e.Cancel=true;};
+             Shown+=async(s,e)=>{if(IsSetup)return;
+                if(Has("/tools")||(ModifierKeys&Keys.Shift)!=0){pause=true;title.Text="Launch settings";detail.Text="Automatic startup paused.";Diagnostics();return;}
+                await Task.Delay(2400);if(!IsDisposed&&!busy&&!pause)Run(false);
+             };
+           }
+           void Diagnostics(){
+              var menu=new ContextMenuStrip{BackColor=BackColor,ForeColor=ink,ShowImageMargin=false,Font=new Font("Segoe UI",10)};
+              menu.Items.Add("Open logs",null,(s,e)=>Process.Start(LogDir));
+              menu.Items.Add("Open ARC data",null,(s,e)=>Process.Start(State));
+              menu.Items.Add("Update history",null,(s,e)=>Process.Start(Path.Combine(State,"Updates")));
+              menu.Items.Add("Verify installation",null,async(s,e)=>{try{LockUI(true);await Task.Run(()=>Check(false));detail.Text="Installed files match the release.";}catch(Exception ex){detail.Text=ex.Message;Error(ex);}finally{LockUI(false);}});
+              menu.Items.Add("Repair ARC",null,(s,e)=>Maintenance("/repair"));
+              menu.Items.Add("Restore previous build",null,(s,e)=>Maintenance("/rollback")).Enabled=File.Exists(M(@"previous\journal"));
+              menu.Items.Add("Open offline",null,(s,e)=>Run(true));menu.Show(tools,new Point(0,0),ToolStripDropDownDirection.AboveRight);
+           }
+           void Maintenance(string action){
+             RequireClosed();if(MessageBox.Show(action=="/repair"?"Repair ARC from the local cache?":"Restore the previous build? User data will be kept.","ARC",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+             CopyHelper(action);Close();
+           }
+           void LockUI(bool locked){busy=locked;go.Enabled=check.Enabled=tools.Enabled=!locked;if(IsSetup)foreach(Control c in Controls)if(c is CheckBox||c.Text=="Browse")c.Enabled=!locked&&!done&&(c.Text!="Browse"||Reg("InstallLocation","")=="")&&(c!=vst||Installed()=="");}
+           void ProgressTo(string msg,int pct){detail.Text=msg;bar.Width=(int)(452*scale*pct/100);}
+           async void Run(bool manualOpen){
+             if(busy)return;LockUI(true);bool close=false;
+             try{
+               if(IsSetup){
+                 if(done){Start(R(Product),"/parent="+Process.GetCurrentProcess().Id,Root);close=true;return;}
+                 Desk=desk.Checked;VST=vst.Checked;title.Text="Installing ARC";ProgressTo("Installing ARC, its local engine and recovery files.",25);
+                 await Task.Run(()=>Install());done=true;go.Text="Launch ARC";tools.Text="Close";title.Text="ARC is installed";
+                 if(model.Checked){
+                   ProgressTo("Preparing Local AI. Existing model files will be reused. You can resume inside ARC if interrupted.",72);
+                   int result=await Task.Run(()=>{using(var p=Start(R("ai/pythonw.exe"),"-B -X utf8 setup_model.py",R("ai"))){if(!p.WaitForExit(1800000)){try{p.Kill();}catch{}return -1;}return p.ExitCode;}});
+                   if(result!=0){Log("Model setup exit "+result);ProgressTo("Local AI setup paused. Select Local AI inside ARC to resume.",100);return;}
+                 }
+                 ProgressTo("ARC and its audio runtime are ready.",100);return;
+               }
+               ProgressTo("Verifying the installed files.",14);await Task.Run(()=>Check(false));
+               if(!manualOpen&&!Has("/offline")&&!Active()&&(pause||!File.Exists(M("hold")))){
+                 ProgressTo("Checking for signed updates.",34);
+                 try{
+                    string[] parts=(await Task.Run(()=>Lookup(false,""))).Split('|');Log("Feed "+parts[0]);
+                    if(parts[0]=="available"){
+                      target.Text=parts[1];title.Text="Updating ARC";ProgressTo("Downloading and verifying the update.",55);
+                      string[] patch=(await Task.Run(()=>Lookup(true,parts[1]))).Split('|');
+                      Ensure(patch.Length==2&&Regex.IsMatch(patch[1],@"^ARC-[a-zA-Z0-9.\-]+\.exe$"),"Unexpected update location");
+                      string file=Path.Combine(State,"Updates",patch[1]);Ensure(Hash(file)==patch[0],"Update verification failed.");RequireClosed();
+                      ProgressTo("Applying the verified update.",90);
+                      Start(file,"/S /UPDATE=1 /LOCALAI=0 /auto /parent="+Process.GetCurrentProcess().Id,Root);close=true;return;
+                    }
+                    if(parts[0]!="current")throw new IOException("Update check unavailable.");
+                    if(pause){ProgressTo("You have the latest version.",100);title.Text="Ready to launch";return;}
+                 }catch(Exception ex){Log("Update deferred: "+ex.Message);if(pause){title.Text="Update unavailable";ProgressTo("Your current installation is available offline.",100);return;}}
+               }
+               title.Text="Opening ARC";ProgressTo("Starting the local audio engine.",85);
+               await Task.Run(()=>Launch());close=true;
+             }catch(Exception ex){title.Text=done?"ARC is installed":"ARC needs attention";detail.Text=ex.Message;Log(ex.GetType().Name+" "+ex.Message);}
+             finally{LockUI(false);if(close)Close();}
+           }
+          }
+          '@ | Set-Content -Encoding utf8 Desktop.cs
+          $ErrorActionPreference='Stop'
+          $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          Add-Type -AssemblyName System.Drawing
+          $icon=[Drawing.Icon]::ExtractAssociatedIcon("$root\ARC.exe")
+          $f=[IO.File]::Create("$pwd\ARC.ico"); $icon.Save($f); $f.Close()
+          @'
+          <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+           <assemblyIdentity name="Oddworks.ARC" version="0.18.0.0" type="win32" processorArchitecture="amd64"/>
+           <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
+           <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application>
+          </assembly>
+          '@ | Set-Content -Encoding utf8NoBOM arc.manifest
+          function Compile($to,$resources){
+            & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:ARC.ico /win32manifest:arc.manifest /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:Microsoft.CSharp.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /out:$to @resources Desktop.cs
+            if ($LASTEXITCODE) { throw 'Compilation failed' }
+          }
+          New-Item -Type Directory out | Out-Null
+          Compile 'ARC Launcher.exe' @()
+          $pack=@'
+          from pathlib import Path
+          import hashlib,sys,zipfile,os,json
+          base=Path(sys.argv[1]); state=Path(sys.argv[2])
+          def digest(data):return hashlib.sha256(data).hexdigest()
+          files={p.relative_to(base).as_posix():p for p in base.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix.lower()!='.pyc' and p.name!='Uninstall.exe'}
+          files['@vst']=Path(os.environ['LOCALAPPDATA'])/'Programs/Common/VST3/ARC Play.vst3/Contents/x86_64-win/ARC Play.vst3'
+          files['@channel']=state/'Updates/update-channel.json'
+          assert digest(files['@channel'].read_bytes())=='4306b806980ace52e828971d16b6a552e2233e89b582b481b8a49f16b4aa2f14'
+          before={k:digest(p.read_bytes()) for k,p in files.items()}
+          files['ARC Launcher.exe']=Path('ARC Launcher.exe')
+          for key,count in [('ARC-build.json',1),('ARC.html',4),('ai/updates.py',1)]:
+              data=files[key].read_bytes()
+              assert data.count(b'0.17.6')==count,key
+              dst=Path(key.replace('/','-'))
+              dst.write_bytes(data.replace(b'0.17.6',b'0.18.0'))
+              files[key]=dst
+          guide=Path('UPDATE-CHANNEL.txt')
+          guide.write_text("""ARC Desktop    /    Oddworks
+          
+          Open ARC from the desktop or Start menu. Hold Shift as the launcher opens for
+          Diagnostics, repair, update history, offline startup and rollback. Close ARC and
+          your DAW before maintenance. User files and models stay outside managed updates.
+          Windows x64, Edge or Chrome. Local AI can resume from within ARC. The experimental
+          NOUS backend uses a separately installed Ollama service. See NOUS-START.txt.
+          The original audio and licensing notes in START-HERE.txt remain applicable.
+          """)
+          files[guide.name]=guide
+          final={k:digest(p.read_bytes()) for k,p in files.items()}
+          index=''.join(h+'\t'+k+'\n' for k,h in sorted(final.items()))
+          print('Verified files',len(final),'index',digest(index.encode()))
+          for package in ['Setup','Update']:
+              with zipfile.ZipFile(package+'.zip','w',zipfile.ZIP_DEFLATED,compresslevel=6) as out:
+                  out.writestr('_index',index)
+                  for k,p in sorted(files.items()):
+                      if package=='Update' and before.get(k)==final[k]:continue
+                      if package=='Update':print('Changed',k,p.stat().st_size)
+                      out.write(p,k)
+          '@
+          $pack | python - $root $state
+          if ($LASTEXITCODE) { throw 'Payload verification failed' }
+          Compile 'out\ARC-0.18.0-Setup.exe' @('/resource:Setup.zip,files.zip')
+          Compile 'out\ARC-0.18.0-Update.exe' @('/resource:Update.zip,files.zip')
+          if ((Get-Item 'out\ARC-0.18.0-Update.exe').Length -gt 9000000){throw 'Unexpected runtime or model in patch'}
+          Get-FileHash out\*.exe | Format-List
+          
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: arc-windows
+          path: out/*.exe
+          retention-days: 3
+          if-no-files-found: error
+      - name: Compile disposable previous-launcher fixture for self-update testing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          function Compile($to,$resources){
+            & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:ARC.ico /win32manifest:arc.manifest /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:Microsoft.CSharp.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /out:$to @resources Desktop.cs
+            if ($LASTEXITCODE) { throw 'Compilation failed' }
+          }
+          # An earlier launcher fixture reads the candidate manifest from local files.
+          # Only its transport differs. The pinned key and all signature checks stay active.
+          $src=Get-Content .\Desktop.cs -Raw
+          $src=$src.Replace('0.18.0','0.17.6').Replace('u=studio.UPDATER;u._check();',"u=studio.UPDATER;u.transport=lambda url:open('candidate.json' if url.endswith('.json') else 'candidate.exe','rb');u._check();")
+          $src | Set-Content -Encoding utf8 Desktop.cs
+          Compile 'earlier-launcher.exe' @()
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: earlier-launcher
+          path: earlier-launcher.exe
+          retention-days: 1
+          if-no-files-found: error
+  clean:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arc-windows
+          path: out
+      - name: Windows clean checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
+          $setup="$pwd\out\ARC-0.18.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.18.0-Update.exe"
+          $log="$state\Logs\Desktop.log"
+          function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
+            $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
+            if (!$p.WaitForExit(90000)){throw "Timed out: $exe"}
+            if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
+          }
+          function Assert-Ready([string]$version){
+            if ((Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne $version) {throw 'Installation marker mismatch'}
+            if ((Get-ItemProperty $reg).DisplayVersion -ne $version) {throw 'Windows uninstall entry mismatch'}
+          }
+          function Confirm-Launch(){
+            $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+            $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
+            if ($page.Content -notmatch 'ARC 0\.18\.0'){ throw 'Studio endpoint missing' }
+            Write-Host "Verified desktop server on port $port"
+          }
+          function Stop-TestSession(){
+            # Disposable runner only. Do not terminate browsers belonging to other workloads.
+            Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            Start-Sleep 1
+          }
+          function Wait-For([scriptblock]$test){
+            for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
+            if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
+          }
+          $root="$env:LOCALAPPDATA\Custom path with spaces\ARC"
+          $launch="$root\ARC Launcher.exe"
+          New-Item -Type Directory "$state\Models\small-sfx-v1" -Force|Out-Null
+          Set-Content "$state\Models\small-sfx-v1\preserve.txt" 'reusable'
+          Set-Content "$state\PromptMemory.json" '{}' -NoNewline
+          Invoke-App $setup ('/S /LOCALAI=0 /DIR="'+$root+'"')
+          Assert-Ready '0.18.0'
+          Invoke-App $launch '/S /verify'
+          $w=New-Object -ComObject WScript.Shell
+          $lnk=[Environment]::GetFolderPath('Desktop')+'\Oddwave ARC.lnk'
+          foreach($path in @($lnk,([Environment]::GetFolderPath('Programs')+'\Oddwave Audio\ARC.lnk'))){
+            if(!(Test-Path $path) -or $w.CreateShortcut($path).TargetPath -ne $launch){throw 'Shortcut missing'}
+          }
+          if(!(Test-Path "$env:LOCALAPPDATA\Programs\Common\VST3\ARC Play.vst3\Contents\x86_64-win\ARC Play.vst3")){throw 'VST3 missing'}
+          Set-Content "$root\keep.arc.json" 'session' -NoNewline
+          $py=(Get-FileHash "$root\ai\pythonw.exe").Hash
+          & "$root\ai\python.exe" -B -X utf8 -c "import studio,updates,ai_edge_litert.interpreter,soundfile,numpy,sentencepiece; assert studio.UPDATER.current=='0.18.0'; print('Runtime and AI libraries import OK')"
+          if($LASTEXITCODE){throw 'Runtime did not load'}
+          Invoke-App $launch '/S /checkonly'
+          if(!(Select-String 'Feed current' $log -Quiet)){throw 'Feed not current'}
+          Invoke-App $launch '/S /offline'
+          Confirm-Launch
+          $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+          Invoke-App $setup '/S /LOCALAI=0' 1
+          Stop-TestSession
+          $p=Start-Process -FilePath $lnk -PassThru
+          Wait-For { (Select-String 'Studio ready' $log).Count -ge 2 }
+          Confirm-Launch
+          if((Get-Content "$state\Updates\desktop-port.txt" -Raw) -ne $port){throw 'Browser storage origin changed'}
+          Stop-TestSession
+          Set-Content "$root\ARC.html" 'bad file'
+          Invoke-App $launch '/S /verify' 1
+          Invoke-App $launch '/S /repair'
+          Wait-For { Select-String '1 mismatches' $log -Quiet }
+          Invoke-App $launch '/S /verify'
+          Invoke-App $launch '/S /uninstall'
+          Wait-For { !(Test-Path $reg) }
+          if((Test-Path $lnk) -or (Test-Path $launch)){throw 'Uninstall incomplete'}
+          Invoke-App $setup ('/S /LOCALAI=0 /DIR="'+$root+'"')
+          Assert-Ready '0.18.0'
+          if((Get-Content "$root\keep.arc.json" -Raw) -ne 'session' -or (Get-Content "$state\PromptMemory.json" -Raw) -ne '{}' -or !(Test-Path "$state\Models\small-sfx-v1\preserve.txt") -or (Get-FileHash "$root\ai\pythonw.exe").Hash -ne $py){throw 'Data preservation failed'}
+          if((Get-Content "$state\Updates\desktop-port.txt" -Raw) -ne $port){throw 'Saved port changed'}
+          Invoke-App $launch '/S /verify'
+          Get-Content $log -Tail 24
+          Write-Host 'PASS one-file setup, custom path, shortcuts, runtime, offline launch, locked install, second launch, repair, uninstall and reinstallation'
+  upgrade:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arc-windows
+          path: out
+      - name: Windows upgrade checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Setup.exe'
+          curl.exe -fsSL --retry 3 -o baseline.exe $uri
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '722001229e9be12a1968b4779180859a7ba810e82d9ddba284ac126623fa9eff') { throw 'Baseline failed verification' }
+          $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          function Run-Setup ($exe, $arguments) {
+              $p = Start-Process -FilePath "$pwd\$exe" -ArgumentList $arguments -PassThru
+              if (!$p.WaitForExit(75000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; throw "Setup did not exit" }
+              Write-Host "$exe exit $($p.ExitCode)"
+              if ($p.ExitCode) { throw 'Setup failed' }
+          }
+          python -c "from pathlib import Path; f=Path('baseline.exe').read_bytes(); Path('foundation.exe').write_bytes(f.split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_BEGIN',1)[1].split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_END',1)[0])"
+          if ($LASTEXITCODE -or (Get-FileHash foundation.exe).Hash -ne '2ec4f3be7e4e19bb626ece437517f13a868f3f90d44d7c06b94ccb90dd136634') { throw 'Unexpected foundation' }
+          Run-Setup 'foundation.exe' '/S /LOCALAI=0'
+          Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
+          $ErrorActionPreference='Stop'
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
+          $setup="$pwd\out\ARC-0.18.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.18.0-Update.exe"
+          $log="$state\Logs\Desktop.log"
+          function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
+            $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
+            if (!$p.WaitForExit(90000)){throw "Timed out: $exe"}
+            if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
+          }
+          function Assert-Ready([string]$version){
+            if ((Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne $version) {throw 'Installation marker mismatch'}
+            if ((Get-ItemProperty $reg).DisplayVersion -ne $version) {throw 'Windows uninstall entry mismatch'}
+          }
+          function Confirm-Launch(){
+            $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+            $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
+            if ($page.Content -notmatch 'ARC 0\.18\.0'){ throw 'Studio endpoint missing' }
+            Write-Host "Verified desktop server on port $port"
+          }
+          function Stop-TestSession(){
+            # Disposable runner only. Do not terminate browsers belonging to other workloads.
+            Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            Start-Sleep 1
+          }
+          function Wait-For([scriptblock]$test){
+            for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
+            if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
+          }
+          curl.exe -fsSL --retry 3 -o test-feed.json "https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/latest.json"
+          curl.exe -fsSL --retry 3 -o current.exe "https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Update.exe"
+          if ($LASTEXITCODE -or (Get-FileHash current.exe).Hash -ne '240aea7dd37389bdb30ae96c19b497bac043f4ce02ec453a581d1a82d735e40c'){throw 'Bad pinned update'}
+          $test=@'
+          import io,json,studio,updates,sys,os,pathlib
+          u=studio.UPDATER
+          feed=updates.config(u.settings)['feed']
+          raw=pathlib.Path('test-feed.json').read_bytes()
+          doc=json.loads(raw)
+          m=updates.verify(doc,updates.config(u.settings))
+          assert m['version']==sys.argv[1]
+          payload=pathlib.Path(sys.argv[2]).read_bytes()
+          u.current='0.17.5'
+          def down(url):raise OSError('server unavailable')
+          u.transport=down;u._check(); assert u.status()['state']=='error'
+          u.transport=lambda url:io.BytesIO(raw)
+          u._check();assert u.status()['state']=='available'
+          def drop(url):
+              if url==feed:return io.BytesIO(raw)
+              class Partial(io.BytesIO):
+                  def read(self,*args):
+                      if self.tell()>0: raise OSError('interrupted')
+                      return super().read(*args)[:1024]
+              return Partial(payload)
+          for get in [drop, lambda url:io.BytesIO(raw if url==feed else b'X'+payload[1:])]:
+              u.transport=get;u._check();u._download(u.manifest)
+              print('fault outcome',u.status()['state'])
+              assert u.status()['state']!='ready' and not u.path(m).exists()
+          doc['release']['notes']='altered'
+          u.transport=lambda url:io.BytesIO(json.dumps(doc).encode())
+          u._check();assert u.status()['state']=='error'
+          u.transport=lambda url:io.BytesIO(raw if url==feed else payload)
+          u._check();u._download(u.manifest)
+          assert u.status()['state']=='ready' and updates.verified_setup(u.path(m),m)
+          print('PASS outage, interruption, same-size corruption, signature rejection and verified retry',u.path(m).name)
+          u.path(m).unlink()
+          '@
+          $test | & "$root\ai\python.exe" -B -X utf8 - 0.17.6 "current.exe"
+          if($LASTEXITCODE){throw 'Transport fault check failed'}
+          $launch="$root\ARC Launcher.exe"
+          Set-Content "$root\saved.arc.json" 'keep' -NoNewline
+          $runtime=Get-Item "$root\ai\pythonw.exe"
+          $stamp=$runtime.LastWriteTimeUtc
+          $old=(Get-FileHash "$root\ARC.html").Hash
+          $stream=[IO.File]::Open("$root\ai\updates.py",'Open','Read','Read')
+          try { Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0' 1 } finally { $stream.Close() }
+          if ((Get-FileHash "$root\ARC.html").Hash -ne $old -or (Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne '0.17.6'){throw 'Failed delta left mixed files'}
+          Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
+          Assert-Ready '0.18.0'
+          Invoke-App $launch '/S /verify'
+          if ((Get-Item "$root\ai\pythonw.exe").LastWriteTimeUtc -ne $stamp){throw 'Runtime unexpectedly rewritten'}
+          Invoke-App $launch '/S /rollback'
+          Wait-For { (Select-String 'Recovered 0.17.6' $log).Count -ge 2 }
+          if ((Get-FileHash "$root\ARC.html").Hash -ne $old){ throw 'Rollback did not restore application' }
+          Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
+          Assert-Ready '0.18.0'
+          Invoke-App $launch '/S /offline'
+          Confirm-Launch
+          Stop-TestSession
+          if ((Get-Content "$root\saved.arc.json" -Raw) -ne 'keep'){throw 'Project changed'}
+          Get-Content $log -Tail 24
+          Write-Host 'PASS locked-file failure, automatic recovery, delta, rollback, relaunch and project preservation'
+  gui:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arc-windows
+          path: out
+      - name: Windows gui checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
+          $setup="$pwd\out\ARC-0.18.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.18.0-Update.exe"
+          $log="$state\Logs\Desktop.log"
+          function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
+            $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
+            if (!$p.WaitForExit(90000)){throw "Timed out: $exe"}
+            if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
+          }
+          function Assert-Ready([string]$version){
+            if ((Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne $version) {throw 'Installation marker mismatch'}
+            if ((Get-ItemProperty $reg).DisplayVersion -ne $version) {throw 'Windows uninstall entry mismatch'}
+          }
+          function Confirm-Launch(){
+            $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+            $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
+            if ($page.Content -notmatch 'ARC 0\.18\.0'){ throw 'Studio endpoint missing' }
+            Write-Host "Verified desktop server on port $port"
+          }
+          function Stop-TestSession(){
+            # Disposable runner only. Do not terminate browsers belonging to other workloads.
+            Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            Start-Sleep 1
+          }
+          function Wait-For([scriptblock]$test){
+            for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
+            if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
+          }
+          $root="$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+          $p=Start-Process -FilePath $setup -PassThru
+          Wait-For { $p.Refresh(); $p.MainWindowHandle -ne 0 }
+          $win=[System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+          function Find-Element($name){
+            $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+            return $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+          }
+          $install=Find-Element 'Install ARC'
+          if(!$install -or !(Find-Element 'Browse') -or !(Find-Element 'Desktop shortcut') -or !(Find-Element 'ARC Play VST3')){throw 'Missing setup controls'}
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Text;
+          using System.Runtime.InteropServices;
+          public static class Controls {
+            public delegate bool EnumProc(IntPtr h, IntPtr p);
+            [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, EnumProc proc, IntPtr p);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder text,int n);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,StringBuilder s);
+            [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,int m,IntPtr w,IntPtr l);
+            public static bool Click(IntPtr window,string label){
+              bool ok=false;
+              EnumChildWindows(window,(h,p)=>{
+                var c=new StringBuilder(256);GetClassName(h,c,256);
+                var s=new StringBuilder(256);SendMessage(h,13,(IntPtr)256,s);
+                if(s.ToString()==label && c.ToString().ToUpperInvariant().Contains("BUTTON")){
+                  ok=PostMessage(h,0xF5,IntPtr.Zero,IntPtr.Zero);return false;
+                }
+                return true;
+              },IntPtr.Zero);return ok;
+            }
+          }
+          '@
+          if(![Controls]::Click($p.MainWindowHandle,'Install ARC')){ throw 'Install button unavailable' }
+          Wait-For { $null -ne (Find-Element 'Launch ARC') }
+          Assert-Ready '0.18.0'
+          if(![Controls]::Click($p.MainWindowHandle,'Launch ARC')){ throw 'Launch button unavailable' }
+          Wait-For { (Test-Path $log) -and (Select-String 'Studio ready' $log -Quiet) }
+          Confirm-Launch
+          Get-Content $log -Tail 8
+          Write-Host 'PASS graphical setup, destination browser control, shortcut controls, Launch ARC and studio readiness'
+  sign:
+    if: github.ref == 'refs/heads/main' && github.repository == 'jlc12three-ship-it/ARC-Downloads'
+    needs: [build, clean, upgrade, gui]
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      TAG: v0.18.0
+    outputs:
+      digest: ${{ steps.integrity.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arc-windows
+          path: out
+      - name: Confirm public channel and installer identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)" = v0.17.6
+          gh api --jq '.content' "repos/$GITHUB_REPOSITORY/contents/update-channel.json?ref=$GITHUB_SHA" | base64 -d > out/update-channel.json
+          echo '4306b806980ace52e828971d16b6a552e2233e89b582b481b8a49f16b4aa2f14  out/update-channel.json' | sha256sum -c -
+      - name: Verify publisher key and sign installer manifest
+        shell: bash
+        env:
+          ARC_RELEASE_SIGNING_KEY: ${{ secrets.ARC_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd out
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$ARC_RELEASE_SIGNING_KEY" > "$key"
+          unset ARC_RELEASE_SIGNING_KEY
+          python3 - "$key" <<'PY'
+          import base64,hashlib,json,os,subprocess,sys
+          from pathlib import Path
+          key=sys.argv[1]
+          config=json.loads(Path('update-channel.json').read_text())
+          modulus=subprocess.check_output(['openssl','rsa','-in',key,'-noout','-modulus'],stderr=subprocess.DEVNULL,text=True).strip().split('=',1)[1].lower()
+          if modulus!=config['rsa_n'] or config['rsa_e']!=65537:
+              raise SystemExit('Signing secret does not match pinned publisher key')
+          tag=os.environ['TAG'];version=tag[1:]
+          repo=os.environ['GITHUB_REPOSITORY']
+          setup=Path(f'ARC-{version}-Update.exe')
+          size=setup.stat().st_size
+          with setup.open('rb') as f:
+              if f.read(2)!=b'MZ' or not 0<size<=1024**3:raise SystemExit('Invalid Windows installer')
+              f.seek(0);digest=hashlib.file_digest(f,'sha256').hexdigest()
+          m=dict(product='oddwave.arc.windows-x64',channel='stable',version=version,url=f'https://github.com/{repo}/releases/download/{tag}/{setup.name}',size=size,sha256=digest,notes='ARC desktop launcher, automatic updates, offline repair and rollback. Keep projects and models. Close ARC and your DAW before updating.')
+          data=json.dumps(m,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode('ascii')
+          sig=subprocess.check_output(['openssl','dgst','-sha256','-sign',key],input=data)
+          Path('latest.json').write_text(json.dumps(dict(release=m,signature=base64.b64encode(sig).decode('ascii')),indent=2))
+          PY
+
+      - id: integrity
+        run: |
+          cd out
+          sha256sum ARC-0.18.0-Setup.exe ARC-0.18.0-Update.exe latest.json > SHA256SUMS
+          echo "digest=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: arc-signature
+          path: |
+            out/latest.json
+            out/SHA256SUMS
+          retention-days: 3
+          if-no-files-found: error
+  signed:
+    needs: sign
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      ARC_TEST_SOURCE: draft
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arc-windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arc-signature
+      - name: Validate the installed 0.17.6 updater against signed release files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Setup.exe'
+          curl.exe -fsSL --retry 3 -o baseline.exe $uri
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '722001229e9be12a1968b4779180859a7ba810e82d9ddba284ac126623fa9eff') { throw 'Baseline failed verification' }
+          $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          function Run-Setup ($exe, $arguments) {
+              $p = Start-Process -FilePath "$pwd\$exe" -ArgumentList $arguments -PassThru
+              if (!$p.WaitForExit(75000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; throw "Setup did not exit" }
+              Write-Host "$exe exit $($p.ExitCode)"
+              if ($p.ExitCode) { throw 'Setup failed' }
+          }
+          python -c "from pathlib import Path; f=Path('baseline.exe').read_bytes(); Path('foundation.exe').write_bytes(f.split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_BEGIN',1)[1].split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_END',1)[0])"
+          if ($LASTEXITCODE -or (Get-FileHash foundation.exe).Hash -ne '2ec4f3be7e4e19bb626ece437517f13a868f3f90d44d7c06b94ccb90dd136634') { throw 'Unexpected foundation' }
+          Run-Setup 'foundation.exe' '/S /LOCALAI=0'
+          Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:LOCALAPPDATA 'Programs\Oddwave Audio\ARC'
+          $state = Join-Path $env:LOCALAPPDATA 'Oddwave Audio\ARC\Updates'
+          $marker = Join-Path $root 'test-project.arc.json'
+          Set-Content -LiteralPath $marker -Value 'sample session' -NoNewline
+          $before = (Get-FileHash -LiteralPath "$root\ai\pythonw.exe").Hash
+          $test = @'
+          import sys,os,json,time,http.client,threading
+          from pathlib import Path
+          folder=Path(__file__).parent
+          sys.stdout=sys.stderr=open(folder/'test-result.txt','w',encoding='utf8',buffering=1)
+          import studio,updates
+          u=studio.UPDATER
+          assert u.current=='0.17.6',u.current
+          feed=updates.config(u.settings)['feed']
+          assert feed=='https://github.com/jlc12three-ship-it/ARC-Downloads/releases/latest/download/latest.json'
+          if os.environ['ARC_TEST_SOURCE']=='draft':
+              files={feed:folder/'latest.json','https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.18.0/ARC-0.18.0-Update.exe':folder/'ARC-0.18.0-Update.exe'}
+              u.transport=lambda url:files[url].open('rb')
+          server=studio.desktop_server()
+          print('Desktop port:',server.server_port,'Live or draft:',os.environ['ARC_TEST_SOURCE'])
+          assert server.can_install()
+          (folder/'bound.txt').write_text(str(server.server_port))
+          def request(action):
+              conn=http.client.HTTPConnection(server.host,timeout=20)
+              conn.request('POST','/updates/'+action,b'{}',{'X-ARC-Session':studio.TOKEN,'Content-Type':'application/json','Origin':'http://'+server.host})
+              response=conn.getresponse()
+              assert response.status==200,response.status
+              result=json.loads(response.read())
+              conn.close()
+              return result
+          def wait(action,state,done):
+              result=request(action)
+              end=time.monotonic()+150
+              while result['state']==state and time.monotonic()<end:
+                  time.sleep(.25)
+                  result=request('status')
+              print(result,flush=True)
+              assert result['state']==done
+              return result
+          with server:
+              thread=threading.Thread(target=server.serve_forever,daemon=True)
+              thread.start()
+              assert wait('check','checking','available')['version']=='0.18.0'
+              wait('download','downloading','ready')
+              assert updates.verified_setup(u.path(u.manifest),u.manifest)
+              wait('install','pending','installing')
+              assert studio.UPDATE_EXIT.is_set()
+              server.shutdown()
+          '@
+          $script = Join-Path $PWD 'test-client.py'
+          Set-Content -LiteralPath $script -Value $test -Encoding utf8NoBOM
+          $app = Start-Process -FilePath "$root\ai\pythonw.exe" -WorkingDirectory "$root\ai" -ArgumentList '-B','-X','utf8',('"' + $script + '"') -PassThru
+          if (!$app.WaitForExit(180000)) { throw 'Timed out waiting for ARC' }
+          Get-Content -LiteralPath "$PWD\test-result.txt"
+          $log = Join-Path $state 'last-update.txt'
+          for ($i=0; $i -lt 48 -and ($app.ExitCode -eq 0); $i++) {
+            if ((Test-Path $log) -and ((Get-Content $log -Raw) -match 'Update installed successfully|Update failed')) { break }
+            Start-Sleep -Seconds 1
+          }
+          foreach ($item in @($log,"$state\helper-error.txt","$state\install-error.txt","$root\ARC-build.json")) { if (Test-Path $item) { Get-Content $item } }
+          if ($app.ExitCode -ne 0) { throw 'Installed updater check failed' }
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.18.0') { throw 'Incorrect installed version' }
+          if ((Get-Content -LiteralPath $marker -Raw) -ne 'sample session' -or (Get-FileHash "$root\ai\pythonw.exe").Hash -ne $before) { throw 'Session or runtime changed' }
+          $port = Get-Content "$PWD\bound.txt" -Raw
+          for ($i=0; $i -lt 20; $i++) {
+            try { $page = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 2; if ($page.Content -match 'ARC 0\.18\.0') { break } } catch {}
+            Start-Sleep -Seconds 1
+          }
+          if (!$page -or $page.Content -notmatch 'ARC 0\.18\.0') { throw 'Relaunched app unavailable' }
+          & "$root\ai\python.exe" -B -X utf8 -c "import studio; u=studio.UPDATER; u._check(); print(u.status()); assert u.current=='0.18.0' and u.status()['state']=='current'"
+          if ($LASTEXITCODE) { throw 'Unexpected repeat offer' }
+          Write-Host 'PASS Windows signed upgrade, signed 0.17.6 to 0.18.0, app restart, same port, session, runtime and no repeat offer'
+  launcher:
+    needs: sign
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arc-windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: earlier-launcher
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arc-signature
+      - name: Replace the running launcher with the actual signed patch on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Setup.exe'
+          curl.exe -fsSL --retry 3 -o baseline.exe $uri
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '722001229e9be12a1968b4779180859a7ba810e82d9ddba284ac126623fa9eff') { throw 'Baseline failed verification' }
+          $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          function Run-Setup ($exe, $arguments) {
+              $p = Start-Process -FilePath "$pwd\$exe" -ArgumentList $arguments -PassThru
+              if (!$p.WaitForExit(75000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; throw "Setup did not exit" }
+              Write-Host "$exe exit $($p.ExitCode)"
+              if ($p.ExitCode) { throw 'Setup failed' }
+          }
+          python -c "from pathlib import Path; f=Path('baseline.exe').read_bytes(); Path('foundation.exe').write_bytes(f.split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_BEGIN',1)[1].split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_END',1)[0])"
+          if ($LASTEXITCODE -or (Get-FileHash foundation.exe).Hash -ne '2ec4f3be7e4e19bb626ece437517f13a868f3f90d44d7c06b94ccb90dd136634') { throw 'Unexpected foundation' }
+          Run-Setup 'foundation.exe' '/S /LOCALAI=0'
+          Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
+          $ErrorActionPreference='Stop'
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
+          $setup="$pwd\out\ARC-0.18.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.18.0-Update.exe"
+          $log="$state\Logs\Desktop.log"
+          function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
+            $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
+            if (!$p.WaitForExit(90000)){throw "Timed out: $exe"}
+            if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
+          }
+          function Assert-Ready([string]$version){
+            if ((Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne $version) {throw 'Installation marker mismatch'}
+            if ((Get-ItemProperty $reg).DisplayVersion -ne $version) {throw 'Windows uninstall entry mismatch'}
+          }
+          function Confirm-Launch(){
+            $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+            $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
+            if ($page.Content -notmatch 'ARC 0\.18\.0'){ throw 'Studio endpoint missing' }
+            Write-Host "Verified desktop server on port $port"
+          }
+          function Stop-TestSession(){
+            # Disposable runner only. Do not terminate browsers belonging to other workloads.
+            Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            Start-Sleep 1
+          }
+          function Wait-For([scriptblock]$test){
+            for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
+            if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
+          }
+          $launcher="$root\ARC Launcher.exe"
+          Copy-Item .\earlier-launcher.exe $launcher
+          Copy-Item .\latest.json "$root\ai\candidate.json"
+          Copy-Item .\ARC-0.18.0-Update.exe "$root\ai\candidate.exe"
+          New-Item -ItemType Directory -Path "$root\.arc-desktop" -Force|Out-Null
+          $files=foreach ($rel in @('ARC Launcher.exe','ARC.exe','ARC-build.json','ARC.html','ai/pythonw.exe','ai/updates.py','@channel')){
+            $f=if($rel -eq '@channel'){"$state\Updates\update-channel.json"}else{"$root\$rel"}
+            (Get-FileHash $f).Hash.ToLowerInvariant()+[char]9+$rel
+          }
+          $files | Set-Content "$root\.arc-desktop\index" -Encoding utf8NoBOM
+          $before=(Get-FileHash $launcher).Hash
+          Invoke-App $launcher '/S'
+          Wait-For {Select-String -Path $log -Pattern 'Studio ready 0.18.0' -Quiet}
+          Confirm-Launch
+          Assert-Ready '0.18.0'
+          if((Get-FileHash $launcher).Hash -eq $before){throw 'Launcher did not replace itself'}
+          if(!(Select-String 'Feed available' $log -Quiet)){throw 'Update was not discovered'}
+          Invoke-App $launcher '/S /verify'
+          Get-Content $log -Tail 18
+          Write-Host 'PASS launcher auto-detect, verified delta, replace locked launcher after exit, restart and installed version'
+  publish:
+    needs: [sign, signed, launcher]
+    if: github.ref == 'refs/heads/main' && github.repository == 'jlc12three-ship-it/ARC-Downloads'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: arc-stable-publish
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arc-windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arc-signature
+      - name: Verify the complete candidate before promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.sign.outputs.digest }}
+          TAG: v0.18.0
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          test "$(gh api "repos/$repo/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          test "$(gh release view -R "$repo" --json tagName -q .tagName)" = v0.17.6
+          echo "$EXPECTED  SHA256SUMS" | sha256sum -c -
+          sha256sum -c SHA256SUMS
+          gh release create "$TAG" -R "$repo" --draft --target "$GITHUB_SHA" --title 'ARC 0.18.0 — Windows desktop' --notes 'New installations use ARC-0.18.0-Setup.exe. Existing 0.17.6 installations can use Update & Restart. This release adds a branded launcher, startup updates, integrity checks, local repair and rollback. Close ARC and your DAW before maintenance. The optional Local AI model uses an additional 1.20 GB. The update manifest is signed. Windows executable files are not Authenticode signed.' ARC-0.18.0-Setup.exe ARC-0.18.0-Update.exe latest.json SHA256SUMS
+          mkdir staged
+          gh release download "$TAG" -R "$repo" --dir staged
+          (cd staged && echo "$EXPECTED  SHA256SUMS" | sha256sum -c - && sha256sum -c SHA256SUMS)
+          test "$(gh release view -R "$repo" --json tagName -q .tagName)" = v0.17.6
+          gh release edit "$TAG" -R "$repo" --draft=false --prerelease=false --latest
+          unset GH_TOKEN
+          for i in {1..20}; do
+            if curl -fsSL "https://github.com/$repo/releases/latest/download/latest.json" -o live.json && cmp -s latest.json live.json; then break; fi
+            sleep 3
+          done
+          cmp latest.json live.json
+          mkdir -p live
+          cd live
+          for file in ARC-0.18.0-Setup.exe ARC-0.18.0-Update.exe latest.json SHA256SUMS; do
+            curl -fsSL --retry 4 "https://github.com/$repo/releases/download/$TAG/$file" -o "$file"
+          done
+          echo "$EXPECTED  SHA256SUMS" | sha256sum -c -
+          sha256sum -c SHA256SUMS
+  live:
+    needs: publish
+    runs-on: windows-latest
+    timeout-minutes: 9
+    env:
+      ARC_TEST_SOURCE: live
+    steps:
+      - name: Discover and apply the public update from the previous Windows release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Setup.exe'
+          curl.exe -fsSL --retry 3 -o baseline.exe $uri
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '722001229e9be12a1968b4779180859a7ba810e82d9ddba284ac126623fa9eff') { throw 'Baseline failed verification' }
+          $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          function Run-Setup ($exe, $arguments) {
+              $p = Start-Process -FilePath "$pwd\$exe" -ArgumentList $arguments -PassThru
+              if (!$p.WaitForExit(75000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; throw "Setup did not exit" }
+              Write-Host "$exe exit $($p.ExitCode)"
+              if ($p.ExitCode) { throw 'Setup failed' }
+          }
+          python -c "from pathlib import Path; f=Path('baseline.exe').read_bytes(); Path('foundation.exe').write_bytes(f.split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_BEGIN',1)[1].split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_END',1)[0])"
+          if ($LASTEXITCODE -or (Get-FileHash foundation.exe).Hash -ne '2ec4f3be7e4e19bb626ece437517f13a868f3f90d44d7c06b94ccb90dd136634') { throw 'Unexpected foundation' }
+          Run-Setup 'foundation.exe' '/S /LOCALAI=0'
+          Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:LOCALAPPDATA 'Programs\Oddwave Audio\ARC'
+          $state = Join-Path $env:LOCALAPPDATA 'Oddwave Audio\ARC\Updates'
+          $marker = Join-Path $root 'test-project.arc.json'
+          Set-Content -LiteralPath $marker -Value 'sample session' -NoNewline
+          $before = (Get-FileHash -LiteralPath "$root\ai\pythonw.exe").Hash
+          $test = @'
+          import sys,os,json,time,http.client,threading
+          from pathlib import Path
+          folder=Path(__file__).parent
+          sys.stdout=sys.stderr=open(folder/'test-result.txt','w',encoding='utf8',buffering=1)
+          import studio,updates
+          u=studio.UPDATER
+          assert u.current=='0.17.6',u.current
+          feed=updates.config(u.settings)['feed']
+          assert feed=='https://github.com/jlc12three-ship-it/ARC-Downloads/releases/latest/download/latest.json'
+          if os.environ['ARC_TEST_SOURCE']=='draft':
+              files={feed:folder/'latest.json','https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.18.0/ARC-0.18.0-Update.exe':folder/'ARC-0.18.0-Update.exe'}
+              u.transport=lambda url:files[url].open('rb')
+          server=studio.desktop_server()
+          print('Desktop port:',server.server_port,'Live or draft:',os.environ['ARC_TEST_SOURCE'])
+          assert server.can_install()
+          (folder/'bound.txt').write_text(str(server.server_port))
+          def request(action):
+              conn=http.client.HTTPConnection(server.host,timeout=20)
+              conn.request('POST','/updates/'+action,b'{}',{'X-ARC-Session':studio.TOKEN,'Content-Type':'application/json','Origin':'http://'+server.host})
+              response=conn.getresponse()
+              assert response.status==200,response.status
+              result=json.loads(response.read())
+              conn.close()
+              return result
+          def wait(action,state,done):
+              result=request(action)
+              end=time.monotonic()+150
+              while result['state']==state and time.monotonic()<end:
+                  time.sleep(.25)
+                  result=request('status')
+              print(result,flush=True)
+              assert result['state']==done
+              return result
+          with server:
+              thread=threading.Thread(target=server.serve_forever,daemon=True)
+              thread.start()
+              assert wait('check','checking','available')['version']=='0.18.0'
+              wait('download','downloading','ready')
+              assert updates.verified_setup(u.path(u.manifest),u.manifest)
+              wait('install','pending','installing')
+              assert studio.UPDATE_EXIT.is_set()
+              server.shutdown()
+          '@
+          $script = Join-Path $PWD 'test-client.py'
+          Set-Content -LiteralPath $script -Value $test -Encoding utf8NoBOM
+          $app = Start-Process -FilePath "$root\ai\pythonw.exe" -WorkingDirectory "$root\ai" -ArgumentList '-B','-X','utf8',('"' + $script + '"') -PassThru
+          if (!$app.WaitForExit(180000)) { throw 'Timed out waiting for ARC' }
+          Get-Content -LiteralPath "$PWD\test-result.txt"
+          $log = Join-Path $state 'last-update.txt'
+          for ($i=0; $i -lt 48 -and ($app.ExitCode -eq 0); $i++) {
+            if ((Test-Path $log) -and ((Get-Content $log -Raw) -match 'Update installed successfully|Update failed')) { break }
+            Start-Sleep -Seconds 1
+          }
+          foreach ($item in @($log,"$state\helper-error.txt","$state\install-error.txt","$root\ARC-build.json")) { if (Test-Path $item) { Get-Content $item } }
+          if ($app.ExitCode -ne 0) { throw 'Installed updater check failed' }
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.18.0') { throw 'Incorrect installed version' }
+          if ((Get-Content -LiteralPath $marker -Raw) -ne 'sample session' -or (Get-FileHash "$root\ai\pythonw.exe").Hash -ne $before) { throw 'Session or runtime changed' }
+          $port = Get-Content "$PWD\bound.txt" -Raw
+          for ($i=0; $i -lt 20; $i++) {
+            try { $page = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 2; if ($page.Content -match 'ARC 0\.18\.0') { break } } catch {}
+            Start-Sleep -Seconds 1
+          }
+          if (!$page -or $page.Content -notmatch 'ARC 0\.18\.0') { throw 'Relaunched app unavailable' }
+          & "$root\ai\python.exe" -B -X utf8 -c "import studio; u=studio.UPDATER; u._check(); print(u.status()); assert u.current=='0.18.0' and u.status()['state']=='current'"
+          if ($LASTEXITCODE) { throw 'Unexpected repeat offer' }
+          Write-Host 'PASS Windows signed upgrade, signed 0.17.6 to 0.18.0, app restart, same port, session, runtime and no repeat offer'
