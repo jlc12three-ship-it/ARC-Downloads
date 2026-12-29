@@ -1,0 +1,77 @@
+name: Sign and publish approved ARC build
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing draft release tag (vX.Y.Z)
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: arc-stable-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Validate draft and download installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$ ]]
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')" = true
+          latest="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName')"
+          python3 - "$TAG" "$latest" <<'PY'
+          import re,sys
+          ver=lambda x:tuple(map(int,x[1:].split('.')))
+          for tag in sys.argv[2].splitlines():
+              if re.fullmatch(r'v\d+\.\d+\.\d+',tag) and ver(sys.argv[1])<=ver(tag):
+                  raise SystemExit('Refusing downgrade or reuse of version')
+          PY
+          mkdir -p "$RUNNER_TEMP/arc-release"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "ARC-${TAG#v}-Setup.exe" --dir "$RUNNER_TEMP/arc-release"
+          gh api "repos/$GITHUB_REPOSITORY/contents/update-channel.json?ref=main" --jq '.content' | base64 -d > "$RUNNER_TEMP/arc-release/update-channel.json"
+      - name: Verify publisher key and sign installer manifest
+        shell: bash
+        env:
+          ARC_RELEASE_SIGNING_KEY: ${{ secrets.ARC_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/arc-release"
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$ARC_RELEASE_SIGNING_KEY" > "$key"
+          unset ARC_RELEASE_SIGNING_KEY
+          python3 - "$key" <<'PY'
+          import base64,hashlib,json,os,subprocess,sys
+          from pathlib import Path
+          key=sys.argv[1]
+          config=json.loads(Path('update-channel.json').read_text())
+          modulus=subprocess.check_output(['openssl','rsa','-in',key,'-noout','-modulus'],stderr=subprocess.DEVNULL,text=True).strip().split('=',1)[1].lower()
+          if modulus!=config['rsa_n'] or config['rsa_e']!=65537:
+              raise SystemExit('Signing secret does not match pinned publisher key')
+          tag=os.environ['TAG'];version=tag[1:]
+          repo=os.environ['GITHUB_REPOSITORY']
+          setup=Path(f'ARC-{version}-Setup.exe')
+          size=setup.stat().st_size
+          with setup.open('rb') as f:
+              if f.read(2)!=b'MZ' or not 0<size<=1024**3:raise SystemExit('Invalid Windows installer')
+              f.seek(0);digest=hashlib.file_digest(f,'sha256').hexdigest()
+          m=dict(product='oddwave.arc.windows-x64',channel='stable',version=version,url=f'https://github.com/{repo}/releases/download/{tag}/{setup.name}',size=size,sha256=digest,notes=f'ARC {version} stable release.')
+          data=json.dumps(m,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode('ascii')
+          sig=subprocess.check_output(['openssl','dgst','-sha256','-sign',key],input=data)
+          Path('latest.json').write_text(json.dumps(dict(release=m,signature=base64.b64encode(sig).decode('ascii')),indent=2))
+          PY
+      - name: Publish signed stable release
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" "$RUNNER_TEMP/arc-release/latest.json" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
