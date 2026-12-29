@@ -30,16 +30,24 @@ jobs:
           Run-Setup 'foundation.exe' '/S /LOCALAI=0'
           Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
           if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
-          $ErrorActionPreference='Stop'
-          Set-Content "$root\sample-project.arc.json" 'legacy sample' -NoNewline
-          Set-Content "$state\PromptMemory.json" '{}' -NoNewline
-          New-Item -Type Directory -Path "$state\Models\small-sfx-v1" -Force | Out-Null
-          Set-Content "$state\Models\small-sfx-v1\placeholder.txt" 'do not remove' -NoNewline
-          Set-Content "$state\Updates\desktop-port.txt" '53002' -NoNewline
-          $p=Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -PassThru
-          if (!$p.WaitForExit(90000)){ throw 'Old uninstaller timed out' }
-          for($n=0;$n -lt 60;$n++){if(!(Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC')){break};Start-Sleep 1}
-          Start-Sleep 2
-          foreach($item in @("$root\sample-project.arc.json","$state\PromptMemory.json","$state\Models\small-sfx-v1\placeholder.txt","$state\Updates\desktop-port.txt","$root\ARC.exe","$root\Uninstall.exe")){ Write-Host (Split-Path $item -Leaf) (Test-Path $item) }
-          if(Test-Path $root){Get-ChildItem $root -Force|ForEach-Object{Write-Host 'remains' $_.Name}}
-          Write-Host 'Old registration remains:' (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC')
+          $app=Start-Process "$root\ARC.exe" -WorkingDirectory $root -PassThru
+          Start-Sleep 9
+          $engine=Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | Select-Object -First 1
+          if(!$engine){throw "Missing studio process"}
+          $proc=Get-Process -Id $engine.ProcessId
+          $edge=Get-Process -Name msedge -ErrorAction SilentlyContinue|Where-Object {$_.MainWindowHandle -ne 0}
+          Write-Host 'Visible Edge processes:' $edge.Count
+          foreach($window in $edge){Write-Host 'Window close requested' $window.CloseMainWindow()}
+          Start-Sleep 6
+          Write-Host 'Studio still active six seconds after window close:' (!$proc.HasExited)
+          Write-Host 'Windows still open:' ((Get-Process -Name msedge -ErrorAction SilentlyContinue|Where-Object {$_.MainWindowHandle -ne 0}).Count)
+          $inspect=@'
+          import studio,ast,inspect
+          print('Server endpoint names',sorted({a.value for a in ast.walk(ast.parse(inspect.getsource(studio.API))) if isinstance(a,ast.Constant) and isinstance(a.value,str) and a.value.startswith('/') and len(a.value)<35}))
+          print('Window lifecycle event counts',[(k,studio.PAGE.read_text(encoding='utf8').count(k)) for k in ('beforeunload','visibilitychange','pagehide','sendBeacon')])
+          print('Engine state',[(x,hasattr(studio,x)) for x in ('TOKEN','UPDATE_EXIT','UPDATER')])
+          '@
+          $inspect | & "$root\ai\python.exe" -B -X utf8 -
+          if($LASTEXITCODE){throw 'Inspection failed'}
+          if(!$proc.HasExited){Write-Host 'Idle server stopped within 200 seconds:' $proc.WaitForExit(200000)}
+          
