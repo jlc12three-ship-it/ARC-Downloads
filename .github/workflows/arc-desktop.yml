@@ -532,3 +532,178 @@ jobs:
           if ((Get-Item 'out\ARC-0.18.0-Update.exe').Length -gt 9000000){throw 'Unexpected runtime or model in patch'}
           Get-FileHash out\*.exe | Format-List
           
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arc-windows
+          path: out/*.exe
+          retention-days: 3
+          if-no-files-found: error
+  clean:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: arc-windows
+          path: out
+      - name: Windows clean checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
+          $setup="$pwd\out\ARC-0.18.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.18.0-Update.exe"
+          $log="$state\Logs\Desktop.log"
+          function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
+            $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
+            if (!$p.WaitForExit(90000)){throw "Timed out: $exe"}
+            if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
+          }
+          function Assert-Ready([string]$version){
+            if ((Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne $version) {throw 'Installation marker mismatch'}
+            if ((Get-ItemProperty $reg).DisplayVersion -ne $version) {throw 'Windows uninstall entry mismatch'}
+          }
+          function Confirm-Launch(){
+            $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+            $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
+            if ($page.Content -notmatch 'ARC 0\.18\.0'){ throw 'Studio endpoint missing' }
+            Write-Host "Verified desktop server on port $port"
+          }
+          function Stop-TestSession(){
+            # Disposable runner only. Do not terminate browsers belonging to other workloads.
+            Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            Start-Sleep 1
+          }
+          function Wait-For([scriptblock]$test){
+            for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
+            if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
+          }
+          $root="$env:LOCALAPPDATA\Custom path with spaces\ARC"
+          $launch="$root\ARC Launcher.exe"
+          New-Item -Type Directory "$state\Models\small-sfx-v1" -Force|Out-Null
+          Set-Content "$state\Models\small-sfx-v1\preserve.txt" 'reusable'
+          Set-Content "$state\PromptMemory.json" '{}' -NoNewline
+          Invoke-App $setup ('/S /LOCALAI=0 /DIR="'+$root+'"')
+          Assert-Ready '0.18.0'
+          Invoke-App $launch '/S /verify'
+          $w=New-Object -ComObject WScript.Shell
+          $lnk=[Environment]::GetFolderPath('Desktop')+'\Oddwave ARC.lnk'
+          foreach($path in @($lnk,([Environment]::GetFolderPath('Programs')+'\Oddwave Audio\ARC.lnk'))){
+            if(!(Test-Path $path) -or $w.CreateShortcut($path).TargetPath -ne $launch){throw 'Shortcut missing'}
+          }
+          if(!(Test-Path "$env:LOCALAPPDATA\Programs\Common\VST3\ARC Play.vst3\Contents\x86_64-win\ARC Play.vst3")){throw 'VST3 missing'}
+          Set-Content "$root\keep.arc.json" 'session' -NoNewline
+          $py=(Get-FileHash "$root\ai\pythonw.exe").Hash
+          & "$root\ai\python.exe" -B -X utf8 -c "import studio,updates,ai_edge_litert.interpreter,soundfile,numpy,sentencepiece; assert studio.UPDATER.current=='0.18.0'; print('Runtime and AI libraries import OK')"
+          if($LASTEXITCODE){throw 'Runtime did not load'}
+          Invoke-App $launch '/S /checkonly'
+          if(!(Select-String 'Feed current' $log -Quiet)){throw 'Feed not current'}
+          Invoke-App $launch '/S /offline'
+          Confirm-Launch
+          $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+          Invoke-App $setup '/S /LOCALAI=0' 1
+          Stop-TestSession
+          $p=Start-Process -FilePath $lnk -PassThru
+          Wait-For { (Select-String 'Studio ready' $log).Count -ge 2 }
+          Confirm-Launch
+          if((Get-Content "$state\Updates\desktop-port.txt" -Raw) -ne $port){throw 'Browser storage origin changed'}
+          Stop-TestSession
+          Set-Content "$root\ARC.html" 'bad file'
+          Invoke-App $launch '/S /verify' 1
+          Invoke-App $launch '/S /repair'
+          Wait-For { Select-String '1 mismatches' $log -Quiet }
+          Invoke-App $launch '/S /verify'
+          Invoke-App $launch '/S /uninstall'
+          Wait-For { !(Test-Path $reg) }
+          if((Test-Path $lnk) -or (Test-Path $launch)){throw 'Uninstall incomplete'}
+          Invoke-App $setup ('/S /LOCALAI=0 /DIR="'+$root+'"')
+          Assert-Ready '0.18.0'
+          if((Get-Content "$root\keep.arc.json" -Raw) -ne 'session' -or (Get-Content "$state\PromptMemory.json" -Raw) -ne '{}' -or !(Test-Path "$state\Models\small-sfx-v1\preserve.txt") -or (Get-FileHash "$root\ai\pythonw.exe").Hash -ne $py){throw 'Data preservation failed'}
+          if((Get-Content "$state\Updates\desktop-port.txt" -Raw) -ne $port){throw 'Saved port changed'}
+          Invoke-App $launch '/S /verify'
+          Get-Content $log -Tail 24
+          Write-Host 'PASS one-file setup, custom path, shortcuts, runtime, offline launch, locked install, second launch, repair, uninstall and reinstallation'
+  upgrade:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: arc-windows
+          path: out
+      - name: Windows upgrade checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Setup.exe'
+          curl.exe -fsSL --retry 3 -o baseline.exe $uri
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '722001229e9be12a1968b4779180859a7ba810e82d9ddba284ac126623fa9eff') { throw 'Baseline failed verification' }
+          $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          function Run-Setup ($exe, $arguments) {
+              $p = Start-Process -FilePath "$pwd\$exe" -ArgumentList $arguments -PassThru
+              if (!$p.WaitForExit(75000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; throw "Setup did not exit" }
+              Write-Host "$exe exit $($p.ExitCode)"
+              if ($p.ExitCode) { throw 'Setup failed' }
+          }
+          python -c "from pathlib import Path; f=Path('baseline.exe').read_bytes(); Path('foundation.exe').write_bytes(f.split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_BEGIN',1)[1].split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_END',1)[0])"
+          if ($LASTEXITCODE -or (Get-FileHash foundation.exe).Hash -ne '2ec4f3be7e4e19bb626ece437517f13a868f3f90d44d7c06b94ccb90dd136634') { throw 'Unexpected foundation' }
+          Run-Setup 'foundation.exe' '/S /LOCALAI=0'
+          Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
+          $ErrorActionPreference='Stop'
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
+          $setup="$pwd\out\ARC-0.18.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.18.0-Update.exe"
+          $log="$state\Logs\Desktop.log"
+          function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
+            $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
+            if (!$p.WaitForExit(90000)){throw "Timed out: $exe"}
+            if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
+          }
+          function Assert-Ready([string]$version){
+            if ((Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne $version) {throw 'Installation marker mismatch'}
+            if ((Get-ItemProperty $reg).DisplayVersion -ne $version) {throw 'Windows uninstall entry mismatch'}
+          }
+          function Confirm-Launch(){
+            $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+            $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
+            if ($page.Content -notmatch 'ARC 0\.18\.0'){ throw 'Studio endpoint missing' }
+            Write-Host "Verified desktop server on port $port"
+          }
+          function Stop-TestSession(){
+            # Disposable runner only. Do not terminate browsers belonging to other workloads.
+            Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            Start-Sleep 1
+          }
+          function Wait-For([scriptblock]$test){
+            for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
+            if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
+          }
+          $launch="$root\ARC Launcher.exe"
+          Set-Content "$root\saved.arc.json" 'keep' -NoNewline
+          $runtime=Get-Item "$root\ai\pythonw.exe"
+          $stamp=$runtime.LastWriteTimeUtc
+          $old=(Get-FileHash "$root\ARC.html").Hash
+          $stream=[IO.File]::Open("$root\ai\updates.py",'Open','Read','Read')
+          try { Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0' 1 } finally { $stream.Close() }
+          if ((Get-FileHash "$root\ARC.html").Hash -ne $old -or (Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne '0.17.6'){throw 'Failed delta left mixed files'}
+          Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
+          Assert-Ready '0.18.0'
+          Invoke-App $launch '/S /verify'
+          if ((Get-Item "$root\ai\pythonw.exe").LastWriteTimeUtc -ne $stamp){throw 'Runtime unexpectedly rewritten'}
+          Invoke-App $launch '/S /rollback'
+          Wait-For { (Select-String 'Recovered 0.17.6' $log).Count -ge 2 }
+          if ((Get-FileHash "$root\ARC.html").Hash -ne $old){ throw 'Rollback did not restore application' }
+          Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
+          Assert-Ready '0.18.0'
+          Invoke-App $launch '/S /offline'
+          Confirm-Launch
+          Stop-TestSession
+          if ((Get-Content "$root\saved.arc.json" -Raw) -ne 'keep'){throw 'Project changed'}
+          Get-Content $log -Tail 24
+          Write-Host 'PASS locked-file failure, automatic recovery, delta, rollback, relaunch and project preservation'
