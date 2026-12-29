@@ -1,7 +1,7 @@
-name: ARC acoustic engine and desktop
+name: ARC Create, Lab and local water audio
 on:
   push:
-    branches: ['qa/arc-019-acoustics', main]
+    branches: ['qa/arc-020-create', main]
     paths: ['.github/workflows/arc-desktop.yml']
 permissions:
   contents: read
@@ -51,12 +51,12 @@ jobs:
           using System.Text;
           using System.Text.RegularExpressions;
           using Microsoft.Win32;
-          [assembly:AssemblyVersion("0.19.0.0")]
-          [assembly:AssemblyFileVersion("0.19.0.0")]
+          [assembly:AssemblyVersion("0.20.0.0")]
+          [assembly:AssemblyFileVersion("0.20.0.0")]
           [assembly:AssemblyProduct("ARC")]
           [assembly:AssemblyCompany("Oddworks")]
           class Shell : Form {
-           const string Release="0.19.0", Product="ARC Launcher.exe", Unkey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC";
+           const string Release="0.20.0", Product="ARC Launcher.exe", Unkey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC";
            const string ChannelHash="4306b806980ace52e828971d16b6a552e2233e89b582b481b8a49f16b4aa2f14";
            static string Local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
            static string State=Path.Combine(Local,@"Oddwave Audio\ARC"), Feed=Path.Combine(State,@"Updates\update-channel.json");
@@ -515,7 +515,7 @@ jobs:
           $f=[IO.File]::Create("$pwd\ARC.ico"); $icon.Save($f); $f.Close()
           @'
           <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-           <assemblyIdentity name="Oddworks.ARC" version="0.19.0.0" type="win32" processorArchitecture="amd64"/>
+           <assemblyIdentity name="Oddworks.ARC" version="0.20.0.0" type="win32" processorArchitecture="amd64"/>
            <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
            <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application>
           </assembly>
@@ -573,7 +573,7 @@ jobs:
               data=files[key].read_bytes()
               assert data.count(b'0.17.6')==count,key
               dst=Path(key.replace('/','-'))
-              dst.write_bytes(data.replace(b'0.17.6',b'0.19.0'))
+              dst.write_bytes(data.replace(b'0.17.6',b'0.20.0'))
               files[key]=dst
           import ast
           module=files['ai/studio.py'].read_text(encoding='utf-8-sig')
@@ -723,12 +723,222 @@ jobs:
           )
           target=files['ARC.html']
           doc=target.read_bytes()
-          Path('previous.html').write_bytes(doc.replace(b'0.19.0',b'0.18.0'))
           for marker,replacement,expected in json.loads(zlib.decompress(base64.b64decode(asset,validate=True),-15)):
               assert doc.count(marker.encode())==expected, 'Unrecognised engine revision'
               doc=doc.replace(marker.encode(),replacement.encode())
+          Path('previous.html').write_bytes(doc.replace(b'0.20.0',b'0.19.0'))
+          # Apply the Create, Lab and water runtime update to the exact 0.19 interfaces.
+          create_delta=(
+              'tb3rkttGsjD4Kmh5pgWQRTQB3ppoofnJsj2jM5KtkOzRRnT3OR8IFkm4QYAGwL6I6IjzDrt/vhf4XmH/76OcJ9nMrCqgALIln9lYh9XEpS5ZWXmvqsTV1Ysw'
+              'TfLC+PSYFGvDN0zTMvxLY/+CyRevs/BzUPDMhzf+5V485P7Zv5uLLN2W2xj+5Ns4yNflNt1lZV5kPNhY19dn5j3WKze8COJyBSXyMuRZsIlCKJQmvLxP00WJ'
+              'VYsopApX/d70prxy3BtxNYAf90a+cuqrG+svZxcCksI3OStYDrC9D4q1vYkSM2fiMngwC8Yt6yLjxS5L9tBV4i13SVhEaQLVchawlGUsYRGLrX20NK9fAPhR'
+              'srp+ceIXj1ueLg1eltyOebIq1peDcb8sT66uX/yS8F6+TovrF+z6xbs03dLFp3SXLPIw2PLrFzd2lITxbsFzM7eg0s+7zZxndpT/FCVRwc0AHgavbHcEP5fj'
+              'viVANJJdHMuRbX1uAzAb07KL9F16z7M3Qc7hLuMwkJCbZ1e9//iv//w//+s//6+bsxV0b1y/sFjon11fz82Zt8geyzBOc24gwuHBfVSs011RJqllwG2QPBrW'
+              'DC6yNN2UGb/j2bzk4Totg8084kkIiDuzC54X5tZic39b9ys6SNJSNtlqj5qCC5hrRLQ1o2bxQQ7XqvVyHoS3qwxRBq+MJI1yDq83uxzARZgMpBGY8TkNDsam'
+              'A5B3qyFfwLydXV1cXyfdGwkwB+TWUCYpDBqBUvCW/IGmpgzu0mgBY9+kdxwf8m1RAgHt8jKCGeDBAupBFaiZ30ZbgK3gJdwmZbAEykacBtkCB7VM4xhmaFHO'
+              '+TLNOFR7KMrFDkmpvF9HMbQO/T+WwTbIijIojOvrRbnMYJB4cQV/7JuugdjLOcz+Ip+VcAF/N3kJ5LONAaQgTpNVHiHYyULi6S4NgxiKwThCjpW2HHBdxo9Z'
+              'hLWLLFguodgmCNdRggWAjsVFjvx+fX3fgXkAxgQm5Bk8Xu0SpGssIH74A3B4DtMoWo+xt02wwjkKFlEKPL81cgAMbqOE2ltk0ZcvMGLg8WxDT4o1TDLPRG8R'
+              'YGxGlyEAecuxE8A2D/HiPiJqyMvH8tFY7fKCkBtlnCrEwV1QplFc5ogBkiH5zFgBlheI6HwDQogK5uugKFSHII5uZX9AcXR1yx9xOGHGYS4zmDsa+xZGUABi'
+              'sh1ONcwPzBs8hsLzFOa5jKM7bgjxVt7BPKTlIigC6CANFiEIMWo62AFWVCnxg7At07QwZkBTW2hxnhJq74P4luAu0g0+vk3S8BZnLdhu8XkY16MAFCJRAEcV'
+              'scBymmbwZ0XNBWLCImxlkwLe4TcNeZAAFQXQzx3N+C5b4qxmgqkEp8ytI5Jn53P/kqsCbOHvFM8LiR5Hf+yAb7ZAqPAnjWFibnmZRchi291iAZN/D5RSIn5v'
+              'ET/pbakwEiW3gIxdUgCyy2WwC3mBAy6B28owXS45Bw6Mb8vfd0DRSA8gKDjPCGSL3degzFNABbyknwXol91KIIaHQVJUNdZ1DZjdFCc1puuVNRNyy0CWNoCp'
+              'hPhCObXZFo9KMUnNRSO3DKsjOqTGT09PROPEyXVb1A5VM1Qr8EyryDY1VFIxEs2tYNjwL8hgWPexQFaxm5fzHTIK4Br+waQCxwLyYFJzHsP7zRzoF5BHOIWr'
+              'IoBqgIRyGxXhusLEqu4zTCPk5y1PErh7LCOQzKCbEySjP3Ygoogf0vnvgislp0H5+ZxYYhNk4mIekECYp7t4QXUyQcJ5ERQ7LLCIgo2QZ/NYvFoHmw3P5LzR'
+              'eAUGAFEoXbMAWRPQgd3ASzlmmqql6A1/kD/Q/sAu4GcLFEC/+BykZbKSAoO6LtZZep+U6wgGI5Gx9E9Wp6dmhREQWqKtSLSBjcUkm2IQHySS8PGjNROUIPoW'
+              'jZWlaEY8k5RhLpqPEf40KVOkwUj8sZpEBAUkbnSLSUxCuebBHehzmDeFOaQYZUAB4hDxlqGBYFnsvX/S5FxjpuEMYALzRnB0NXw5agVai/GJ4wWfS36W7E4C'
+              'gEQBMv5B7YpwFCVJMqnpRlJkm7AW0Z2gojvE/u87kpP405jnw/5iGqUwS4kSapogKhBT0CKgIgWGWjSJRjSNJgaQy8n7I8LyTrJVgdqMZLOEpiIAtIl0nOli'
+              'MQu20UJKF6TrMtslCQxOzssSrIr6TswhNicKqddWLVGzHagBVUHS+m3N+GihExZQDNJFS24KZVMNpQKHRHSwNVTP6rmQ4JZG9JuyvLcugIqMR0Sb6FpMiOSW'
+              '9zrJSxIo17sVl1Q+j1YwCRnc4/QL4GoCEAq+mlnRtfXoX7/ATq5fXPAYbF7o+b2Gf1GeTNASppikPzVSCDsuF4+0xmQPdXNLeoy0oj28LcvF6elGIz19alBW'
+              'yRlSDSN2wBu4mwG4OBcvPHI5gCxkq+iFnNw16IzAkWWeBNE9+HMbIIyKhm4j4RKsAjRe0aZCWxFkDpAFKFYk/AIh08SgDdababE/UN8rTBUclApJIGHPxDsw'
+              'YKLZblMWKHwy0lbIMFkZZdB6SzcBEWnmBVj01y9EYy+8hsJDSy+9R5IMErT7w+wxR6mHGl+UUIpNqEOUee2GqVzdMEpDQb8R+lplGtyWZLmh6gKuvpXD1lqg'
+              'KlUDSuNnu/lcco9WVr6tiytnFiUx6Wuhl1FrFVEsCHebZiGPkTPRAg9Ipbcblu3UDQvvWMhC1OsgMEDCr7IAPUeSnYBm8Fi28GcDWrvdINWH5oh6kBN/1yjI'
+              '9/3HslTcIu7eIypQYkClP8wH4NE/wPDDUvLphaJ8LH96eqgUSPZrykAD6QEEw8OJ789BPiAgskmLKRY4IRhO7kl2rMuyUUpK2Q+1DAMyfERbH4TlgsdRiNoP'
+              'OAF1otAzSo3pcqwA7KNbgG4aungR2CfgpwmIpZx8W/ex4HyL4hodm1UEchEkLEzkchdLyYQyShNZUuxKcY76LRC+XyXXlZwDHyUHqQYORBrD1AHiwLGHdiUM'
+              'n2sY8nQpxDEY21xcraAGjI9+AAe7Od4tyW0BP3ADaFiti1oqsi91a0vloEBr0gsiYKXsBwcMQEvqkcx3+SN4qPyPHU/0Jt9pAAIupTQOMqifBYDRNARXCNxF'
+              'KT60KYiyjK92gD4yqcQjNNQ3MHeKiC32i2alIo3jn0w4lhhFEI2CjAUhlfN7NCQD1NTpplyT+qTggxgePJSN/qTNbARiRrS3DIQuRP+/UETwM0jWTQB2s6gA'
+              'nvneYe5TiRxZ3KdoFoCLssRI1xLnMY8eAJA78CM5Ir9M0GMp8DampwUYRHeczFforGtY+z4bPj1jkB3YYVLR8byUJk3bkpJQf/J/nokIk/nzlXNDrPuFZ6kB'
+              'hQwA2yCwDQTbWJIbGz0YBLZBYBsItlHgLYFtCLCvX0gtIyItNshs/vDLUvTh1Rx5j77aIt0h84EXnYFhKQCbuVqpdYbFgCJgbGVgLPm9LDTw+ux1y8kkhJTq'
+              'bySvESk1+VTWOiGnxpW4IH7kWw6tCSpHDylKdukuF1SLAZ5HmrwMFA9S/6FFDvJ6FaMWDTmRQJSnaG4vqpLv2RtfCTIlWnVRO+t7hfkJhNpruHIs1mcD12If'
+              '/beAmg/4iP3mR2Zmsb/4sZla7D/8xNSF7Qxvoq0wFKRNwoI6wOmIy2izi82/MGc8Ho7ckdV1+s5g2h+67uDy8tIBX+B7f4+Neg40+gYapZiuIfrx9FtQqAzx'
+              'WT0UioLhEOHZBxopE6DA/ScFkxg0PPlJ2qyVyXL1eNM1K4kO/f8+w3geFDXOgKy6v6sArfELOTs2ishVYv4H2wfgjXpXj+x39oZ9ZF3zHjC+Pj3VEW7d2L+D'
+              '8wAdnKFSSYIN975n4Y573M5BPXATUN7vWwxmGboMdkVKFX+z4QEAkqAmIPuEnjDoESj+Ee7kFQvTDRDeAz7c5xFee47LwEMJgCoW3shRJbyp83T1m12Xv2Eo'
+              'WbFiYf5my+uu+WXmTr13s57ren2kCAfBAxkEYtP7MjsfwDtn6o1chjzuvZ0Np0AqE8cbu4D3IOReCITzy2x4jnCgued9nvWcPpTsjbzehBX8AbUbPB248HA8'
+              'QRhRHL6PHrxfAIXhzDkHngPTS7JnzFHXIC/2RiP5LBPKBB/Csz67jxbFWr4Dnz4Vr/pei96dARB1v8+EoAVgf5o5SObxFq4Gbr9fSwSKCspFgt1yGSu2mjkj'
+              'KObyISNxnnMFEd2hFV+qok8W22+zFMnG28u5vwUx5eVssRPxZy9goHShE683YDmHGfsLi4NHaMm7+g+cISQ2D1vZbAuPM9u2f5Plnp4Y6QK4vvr+hu0SdXfi'
+              'sPsgQ0M/9z5dDtzZ1fWL38Al2G2NIjUGrvC/DIrJhEVubPFmx+3rFzfe1Q00ewektajXIgprL1jg5KSA+SnshCNRIqWrBQlfLUgAfwBlnp6KX7k08WrYPz2V'
+              'ITvxwsISWAVmRT6yYUayIv8cFWspY5BljkkY6wlQj7PTWC6xxOrPVbVqcuPnsmGpJYgF94kXszzztuydF7KP3pyB5brwdix8DIEhvYWg6/uKTteK+DcVv6ye'
+              'fM6Wfjdj7/1uwu58bm/BkY3PtuzRv7LHU+Ywxx6Nb67e37AH3+10zPse3KMzY48GXft83Fmzlt0bsA+0WmT5l7xrFj1udXYm2n00OP8SzOfuB7OXww3r2efn'
+              'DP6hSVaYZq5x9Ww2cqwzpHFgXeHqfvFNZzwZOc7gfDL599xG8rFA8vYvFP6Md2KdSiw5+X2W+O6A90Ys8vsSr8bOJ1ku1kR4Z0txhxNwMHeXflyW+SvfgRrS'
+              'N5SG8b1fdO46ZjZ7QO2y9u3hqLM9M52uYzvnnUpN9FlkUXP3r5wh+KCX62YzG79aPVvMnLO+F/d2QrOEPIrNsT3oBAAQNbF55febtVd+3qnqO8xc9+6tM9N2'
+              'Bp21hbG2lXib/5EVptNLMTLVeNRNMUrhikcf3nbuaZpFAWjxFmdVAJPmePe7uOMPW7PnnJnbTgDdfGg/TCyr8ztNz1vfgWl0wHhdzHZ/jb0dDiOzqsXMxzPT'
+              '7YAOLnwHUcctlgM0f3QKFgBt9BwLrlLfnrga0LxTiLlPYDJhEi/AQzDxnsM1f7W54N2utf/i1+pZKmf2paWe+xcKDvPLmesMJ8PzwXh4jt2mABLvJhcJILjo'
+              'RtBP0AG6lRUymHvzbe8zOElX7266/rKTsTldvYerbvcd0DzIEPMdzBd72/F/Z587/oenJ4ozqD6jzu3ZBrqp8Eujr3DPxSADwF4KA838P4ByH48PVjWZtqDi'
+              'FVQKchxH1ks7yUUKpbNu0EkA1VG18pnBKJNODuNOYNxZJ4eOt18Z0VPFZr/U67oAcuIPR8gy+3fycWHafWeoTePEHZ3lVifrfDDtyRhkijOxmN3vu8D9/XMw'
+              '1VLg8oTBWweeTEeWJUMwP/l7Cmx4V1fuYMBs4H1mDwY37GqEV/0pFB84cOv0JxNqi9lDF+5dZ9qH+6F6PxxP8H7gQBujmxtGUQ1odXo+xlaZ7Y6wlckEC0DL'
+              'w3NsZDqAt/3JFBrBRkcDBxsZDaH4ABqRMQVoZjzC3scjKDjFdlws058ANIMxNjQEqwKgmcp+BucjbMiFSs4QGsIICbTinDtYCp5ipcEA2xjA3RBvxy7C4iAs'
+              'Q+oCx9pHWJ0pNEGuCrQx7E9kMSw1JSw5FRwoT+Fewi+DLYhcwp4LL4YTHOiE+pqovgbUVx8adc5vbp6u0htw4WC2pkOYy/7YqgXwJyWAaaX/5KemCEv9nzsg'
+              'm2xnDMKEyFvoOqHnQO3+ZCENZR0gbge1BHSKA+gPQPREnYLoB8kHTFBqaDSFhkCT1KT5Wu5UkHwSIJjnCKZzbp09XmDzQ8BCJwC9M4QW/yA6nADIDswNc1yk'
+              'ZAbFuqNz1BzOcEiFx2MQT1B0dE5FYdDsp5mphtunKmx0TmVHIyrrjKioM2aCPyzPpO6HDhYaTEWDUyo0hiEBV3URmDEwguMO+sztO32LGsTOBYRVsSGUAgIF'
+              'u3syFqXcCZayrEpugCy5SF8NuqPO54sUZcc7UXXcBY3c6bgdoGWn84jdTYAwxv0RNURo7g9cZBVLIGjA3po5MooFQACBCjRpEuFNPe9qqhHx5zh+RyHeOXdR'
+              '2HbMYGaPXM+x0UuDnoYAA2GKqMwR6McrNh33qxpgoCMysYY7pRooS0C9DwXy0eytCg8Gnj0dCOhdp25fFP/p9BRnzh52xORVoh4HDtMGMJ1bnccLRHWGeD6f'
+              'suF536qanzqeDfYJtTocEdTnYmZgjoYdrDM6n7BzGCDUsV2ca8JgfwrwT4mmnYHqN9FNEmjeAS9kaHVMezTsfrY0OfqID8ej7grZAfRS/QZqnXtARGdJPf0F'
+              'TH/xKrkoarWR+TTzQG9jENuSGDIaEuhEzx5Ct6CnsQ97POxsLBb7CDcWcACl7sTqIp2BGt+CTgF0jcdEEbgnJiKWBJsws4iCUJABWqj18RAtpzkgeAwy1B25'
+              'gMwtDmYMVqQDNQDXCZuzkMU4m6gLnCkIydG0jyVZiK04nguolCQ5YTFO6YC5E2LZoCyLvw5P/H5ZQv2ukHrjQWeO8LmdECd1DHXsyZD42AHypc1IlZcbtMIK'
+              'gXVSGea13tUroOFwegomQw42z6132zH5DBAApAfTnIELDmQyRAUJIqFrTzsbQGdt7+WAr3HXcQHNiE6cGWWbuYDOD+bAHrORDQMGzODqQSXTwHr0NFMQqKrL'
+              'z0j7mTkY3HA5hhlJoRw/y8HbyrB2bfmBdF3M2sENZRCDAPF4FSwIYI7OJ11gnU5lrWy7GYj+AZp+gOZppzJqMtO1HXwMc17MwJIDWjmv64G0t7pbCwjhid37'
+              'yFXnbDCdQOFq+QKQmmJFr1p3oCfAVB5JkSZpxzppB8AP+VlMo7ZHoBpquIKzvMas5cEtTAlqlwmYBxOg0Ay4aW4GRLbn6PM4U5wRPkNLtQfCuZMC2CDDAgYz'
+              '7E7B1UbORvIfQOnBGGAD/YSzP4TZnyCT90dT0Gqoe9AYQqIGz8gcA007Y5SzUHjb6dhDGhhQ6qQTofIfQCXonzSDquQOkROGwAlYctSJhFibUlFSkMBbHC02'
+              'KH4P3IIsFZFkhSIjvTXk+HMs0wFWQuNoTAVBASZsYBNngIQFRvL9PgrJgIRXBG/TyihbN2l46HbPzzsroFKglQl4haD+PlttMbRuzpVZoA6yYMbWLKW5mAKU'
+              'UwfnIvlTM1jPWJ/sFBALIEMQXQOYQrc/RWwhlp2uPZl0EpQ/ERia0oQAdSyxi04C2ASTPuo2oNdISJeU7oTCQEFRWLU5DggDgzwHg5y0HJZ0rbPQQrsYGgSN'
+              '4I4mYrKmnTka+2DzoBEyOCdzY1CpuCHOK4A/EsVsNIlBPoopc53KOYXZvb2EabWaPsFA9wkKP++SAkPjbeRaXV77iyAcJkRenVsUtYUa96A/gHGD3JcuGdlc'
+              'ZJUTfgo2GI0Rvol8T7ZAH0UqiE/Tumh4OVpINQCRSOww9UDGg59qgp5Ed9kBaYdyH2QKeHqoyFJ/CaLbJFCXcQrjuwVnoQsiimK5wI7TMUpTkLBnqaftPzVv'
+              'e/X43HHnlkGHzghE7tiyzjT5loKX16bHVKfH3NcQRQzlAp66BThNIMjQbemRkwCmDAYTBcHKByRKhNQAM/WCz14DaMgu3htxwbRlwACwBv9ZgLnr5Dp5blcw'
+              'OhsvKttqxRPc5clNET2j0FsVeKMgGku3eJ37+ycLNxX/q1UFPGLnma/2JNu4rPvtBlgOajEEB5DTCnjOwpgHySeM0SARi0bVkru4u3jB0Dd7ga8xVigDctZH'
+              'HqbZgi9sER4zQxFKtKD8ny+rdg9Uw6BooKhsWdXTwy5cBZK9TGP+eOL7GEJdRgkHPvwJH9n5brtNsyI3Y8sqRDFfFlcw/muVkdvjKi7ZBh3LYyQQiuOPQt/V'
+              'S1HhJXtJrcBvEdzyf/IM1whfAkBHSgRhukPnDy+hrYM6ToME57soXvxAQVyzSWHNN9eJgTgX+w5sgB/e3M5sEdA3q22Qzfd2RaWWGpJh0K7qH6IgTlcmWiPL'
+              'jOdrYpun66TqPVwHyYr/GuH2T4Dq+WptiETFxTcabCIBWot5WHwASsFt1S1EHL5FZLT7LbIgyXH69bEaxiIL7t9RuByeb9IkKtLsffQAN+LNnIr/6aLtXjNc'
+              'hKt7pI2DufnyI9G+sQyimC9esiLbcermq+/bbYu3deMVQtItT95knOa1ganGi2NIytfp/ScpRo40nAR3vyQmrkM029WfH8V9MD/WXIEbpLMWjNXDYw1t0zwS'
+              'XsHFERoRFNemDfn0WHPyLYy2brAgCoT73XYBiPpxucRdonCPuHkLJAS3afYrzHak3cDrxySsyOX/eyNtUElIVlMTazQcX93e+DxGUbXjF1IO4DqgRXSL27hA'
+              '/73EtZKXp6cxLZqAdFQ1rP2Cg3LmBog2KZku6ico7Ko7ISmfsIuvdUpwyVUrG4nC39LPxV/Ml98VURHzl5aNiyNv0gS3RqjXAO6/UOtrQg+rBln4M5RrVW69'
+              'weZrMCRiMYjO7yJcI7eStOC5jacHomVhKsQC3y8LOTf5Vf9mJteuTlagY0H9Yi9Cff89SooWCC/F+vP/838bL7vUUN2OAERi9VkYCMxXZ3nxGPNLAOk6maeL'
+              'xyvctd+Dsd3se70gxG3P3nfLZTAYh0/tEsYaxBPP9mvaJeFNhtuHi22wwOMGXh8kerDZmm5/+wAOiju6u2eT8fbBulBM6GU8Bmvkjl+sgq3nYuX60Iv3nTNy'
+              'xs7oYo5GQub1L770aH+FN34ODI+OnbCj7y5BxOwXES7gPXpJmvDDRr6b4zrcXqzjOv0RgLMJslWUeH0obEOZHx9ACeQML4HbxAVw2zzI6BInJktjWSCtrkA7'
+              '/5puRekoh7mjy5/StKggAgX0cAGmwirpRQXf5B6inWeyX+xsjzgC9DVAoYfOqPUUNHtRpEkFp34vwG2UQEDVA6Jpfr9fwlB6efSFew5OC93ei0kGZ/ZCzvfg'
+              'HKeM5qeHx112uTeFJwjUeYMSEMSLMI3TzPtuHs4X88kxgL11esezNtja0wbw2vP3PNkdaUMbmHwshyfu9jqxLem/fiihvAsys9fDzYhNQPO7lQ6JuiVwqxvq'
+              'F+9kd3ityApmUGHPqWeT6l8FWRT0thmeW1j4qLJv2NdeHhmFG7oLV40BxxQs+9/ogoDTBy1YvjVuHMn7NONyGIOxPr3Hi2qjdp161HgtK+C07RVXu/1aLgCo'
+              'abwr+EUmyOzu/qJIgfrbEsIduiN3qCQENGxAvWhhfDfsD50BhxcPvXwdgGxHGoTaxhAI0fiu3++fV+BPDmjYcZH1o6Qnoe8PGyBLkmry7u+o+JaPvVAIZ3rY'
+              'o/0EF0qg9P+qc4Rbo4TYSOO4geQhKiPncjFdBIuRDoVGVCONqIQwaIk20Mzk6e2FQOvhfhYPte3zRUFIFqa3DnJTchDeX62jxYInN5ZlfV2YgvuOZ7cMTVR9'
+              'u2uknN/I3qHO7G0WQaVHS5dGbjVb1LFODnQv0TWdTsPpuC23/nyXkrdqRvpaVVWrBaecLCEq9vXUCzaDe0tN2hDZCSnmYEzfOXMndOaKQOmQkE7og/7AcXlF'
+              'LY0uFZ02ibt/RP22aE+RUoti+8fbPyJTjskTnRnxPGNh9I0egGy0pU4Dzf4mSHZBfLNHdlRWxqh/SOOqYMsiGbsNPaShnkyOrzXU1rJfK3qfZre/og2o+hWm'
+              'Dwosdn63ZlPgysOxCTNTjE1wcv9CG+cIwWsSg+vAdF+QYgKqHC5dPn+uVYUIrb7wYIMMEK3m+PwYBlQLlelxKJiJi0dAH9TmMs02onXc/Pl/mD14Y1VoHx4K'
+              '2EF7YDqV6/TtzkGlBRfPTUAbUkXyNUaBiDVBO/7zbRwjax3kwWAwHLjHqBrBV/bEgvUNJHKldtxnu/8uJL96r2mLTfAgR0Fi4YBvv9XWJW3KSvO2TVwPuaLb'
+              'Zwrgsdzna0tnC83f4yU2QZR8VU9oyP+TCkrVUApGWv6op1qyvNZVz2mh/vMIfE4TtQaDDf893fA9CW/nomESkAmwiDJOQ/NAJu42yRHpi5oGz0F5AmBdBCjT'
+              '6g15A5I2MNY9QcZl0/7dvaWcFMTWkdbRY+yRZyF9CsWXPTw0lG6kqMLmRiCpUGShpEIMvM5qB4U0z4WOvW9wfw0r0DK4frgbA52/hoB00LRi7hA6dkcj4RvS'
+              'oYce7rIvch3PAgfG2tHUrGhlIDxMB3oZnmMjcZRwhULcsYRbtLBR3B2MEqln90djvmmYBxNwa5S7Z1S+K4KH0A0RLcd8A8TT9+lD0wrvuw6Ys02ZJ4T516XF'
+              'kAnD0EBBJeTFEZk4mA7mg4nAvZhs2ROBZ9huXsPlLdNwl/cwsUNUWQLSqpk44/7IVe4BkMn+mISRssRQhQwZkHhOsSipj6gzRjgYNBwM8u6bxASiFeeQZJtG'
+              '81PNMhazgE+Y48A0OAMX5wHnzXPAcD9z7NHIeIuEwXKAoQeyLloemW5nBNOtprdhQKa7AskFntaS9yvD9jzKsbFO8bSSsg+DcTANXIn1NzFHc+8ZX4ZsdXRm'
+              'iB6kN6WrqNrKUuEEYX70NUOGMIruI/1RNm84DefhsFXZiIM5jxvhCZJubxc8qJg7SohjnglCHPg28jGCNdE8lPHifOFU45gcDQ002GTqBu607RN90zoNd1kO'
+              '/UlBcYw/AuCP8zYeqkEf82AvniHmBsNoL44iWQs9HPSqxR+IPo747tKgaLgcRzppMLQi3nr0x3z4ZgtVnOIAyK/EKargTTAP56PncKs3cK41cH5A08RX/wDP'
+              'H6t4uJmxF66juIq+6W7I4LB2znHBpjmKKNnuin2LWGrursKIz0x1sN3CvNCJDJILh3qzRXjt8EcLOM3hc9H66xuDoRZRBN9HPO3RYxUFcRrOVw1DD1HUDApW'
+              '/YlV3KYGGrlj90AUCAxJ+rdH4VoLctB8LSMeLxB7CLfkdjVshKUizv7S4VMdZfiWah/t0/NAy85vowJGmZBghn61EORzpWH2mqX37VlqBWgbFPlJpAr6VoxV'
+              'GTVCPvdE/ATr/y0lfsVlQSXo3b4zdQYHdsOhvnFB3TTDi8F8Mmq7QVpYDANTmih0qxhQvxkb0sETQkQEamCQwRxPCFUwH33binnOw6lTN6dK7VMcSPHo2ZNz'
+              '+fbntIhC3kRlFaL68yqjLcql4hqG47DfstqGuk2ApqOaJ4oEVlgQgCm/71jcodmnJBQKvis/+7wRffnm+oXWRLPf76bnddSpDlchnqaNnhtB6f2BxKciUcv0'
+              'VgGNymoYHyhYtMj1+Z1Ow8l02oyCijgO8MdoMQ8GlZqkLr8apv5OrmRUcg1NMWjO1aPYtNCx10QnegqCULDFNlXQab3enBf3nCfNRi4X0Z0eGGm+PeYFIMsw'
+              '1x7CNA3IWicwKueKx3G0zaP84n4NlNoTBwWT9D4LtocemJAqUxrgMfYeDvimisUWwV4YpHU0C8//We16dn8CUoGgqv2mHWaKCIO8ilzOnfkgCFSgjZaLyAB0'
+              '3Vp7SNUhI36VkFL0XFuWo37TymmTi1ZbD9dr2teteeYT57fK0a1nhljz0GhrGPATZCHHRQPePa/9y8/BHWffqZa1wEcjAHlgSJPnRBRR1VUCq6+0Fb/vCfei'
+              'NvpbqkMb1H/LplImRS9dLhGOevHtQ5auMFx0xPZHmYXoJ4e7L6JnolUBr3KXnZaJDDLhnEJ8RPvRppbAqyxaEGOp5TlaqGuQn8aGpNskwn5MFpW8Gk+n04Fq'
+              'Hpet9rV94tQLNd9aIhw0F/vcVkWs8UN6n8RpsKilXehMkcz/x4YvosCsY10w6xgowP0W3wrO7LVabnPFUUgl46uhUblO+Xy5VghYjOsYzJPx10FuLY99EIGz'
+              'XMNhnyazfxhvfw4J+mL1ZPStURwPjvaPrTo1DZHpn8CjUk2Ha75fA0ouMzUjd3Wk7TgTjVGNZLpXYTRjQ0dk9YhktdFwqXVPWo26XUi4S/sGLvSywmrS3tdL'
+              '5fXKeb1qb7QEurRGjGcDLFpLurNKfv9gqgIrUj0bdehBoGci4wySjI5R7XCqqPa4l+gto0w5ZkyMlrREKwhqHPN+9Ehhb1KDL55MjmC75aC7w/b0yhfTwd29'
+              'GrA0Sw/W3Y7N4/FCGL09nMnpwYKsKq+LQq2CRovKCpLCufW4abm4bj15KFPrBoetLveap2NUGl9TwZqlfDDdikGb8y2Q2ooG91WvuoUsGzUObMCGHaITuISW'
+              'TKIKZIwnK7MCjIFD5pVEI0GRq3Nt7DUL9cVgn4ktCFpsO41SY+ghNen9uaM2pbqT52MXaktOVUPE0TxNczbqvKNUBPtahDxTouG9Nr3TeicCbf5qmQPwpwde'
+              'GGU87In1htwTOV5Ml4HcF0fdnWVmWRe19qua0ziFBnEYWVVG6vl8OncvjhkjjfbkBGimXWPVb+KcO5NjEbzzQTAYt8xVLQrFFzzkw0oijpvcKq1isam9h/nT'
+              'SMlUUFmGnWcheEVGGCR3Qd6WZ3+mpp2l9/tmyPbPitc2dUoV7rYpb3hEklWU16K4aV329erIotsTHlmod/qprfswuE9gsGIS6nq/Ne2+1zf6Xui5zj9iTKaV'
+              '65z7l83MND9mWZrhoZg97j3k995J/wmzB2CtYyWvX/y6jnJjwfMwi7ZiRzDni9zAbLEivBXExjtM5my8fmts0gWPbeMTBy+5wJwimH6IGWlmFNmjERiLaLnk'
+              'GNTTW7Qp9QZY7LutACchcBJ+b/zwy/sfKbk1bgy+fvE3sacdocgLSn1pU/ry10CPBQGMedfqHcIwUDwxzWd2gCX4wqLcmEZiaoebc5PcYk+cw/DwAAbxt5eJ'
+              'XCo5o8nxApavObgVEaMtnV76JI5jF2V5Es1sCrLMZFIT2Q8HmH+ggc45jD5H5sI0K2pvvi2TgB/kWM+sssxEjvXsklK3VyWQ8Vc8o9zs+SsH/lxWmRcmWr9v'
+              '1jy8NdSpEiMgsuYLI0qMd8Fc9RwJuFWaeGdcliRZthk4zzQ5FOPAHc+RddA6EoHYD03thzuey/YNkU5cjRRK2HVKvNBv9YEW5x2HHliMJ2Q+Ue62kNuYnfgj'
+              '0akZ0TloZO7c3gRb0xSZ86uzb3IgV/kNITSg/bgyC31ZygQyr/p4KfPO2IA7cT5Tvu2qV9ZldnSoMD4cbjVIGtJJeHqaHtkobBY2ZSr30/qdQkDsa8lpCnVE'
+              'KPFlFTxaSvDjUAp7C5WRzTAtzgaFXRTE8tDH9Qsw2gF71y+waDKr9nmXZSIAqQqKtOlUrspSB6o9zZJynSaU3xiuDbymXJvpfUzpWNN4WeIfQz7B1N3GPMio'
+              'VBgUxnaXUcbAW8qGV244pQ8Ngw1MvJGvd2j1l/LXyECyBjkvcaf6fRZRAiXMTIQw34pLA+RNXmQ7uP8SYQyG8iVFIkNQZlUDilHoyIGfnp79O6ZkxRTtKie7'
+              'yAxPaaw3ASV5V+ncZYbxcI3PMLN5CQXv0hK03z3mggQxW653G8zblnDKCI0ffhBfirhfp2m+tv4iU0QmtOfeOoblhHIgiXvfh7nd8GKdLiSoQZSJtO4xF4nP'
+              '/1STM7FRH1uOEVeUgrKmCnyO6dVRR7ReHWvu+gWej+AEHjSN3VYZMsMq+bwoQ3nngC3Fw2emRLWtDgC+xiBcgMmm7AAI+DFHyWZjGld7ifnyKVn7MthE8aPf'
+              'AFYQfj0sEKx5CPLkErMEUZop/OZBnsOliajIZX42vc6JHIl4Swn1Y8qmhckI1/KrAV+CLSWnfzRm+AEBTK0fXRm9m9kyKrcyzV81TjrKLhP0t3vDziSRq0zK'
+              'jXr1tBypCFBqKfRlbsQavYfMrpLsziqcexVDPJkByBT15RBBdF7MQlBgf4CSEyLOqxsTiWnUx0BOkBSqg5tKIrKh5VXX6jCi15Li6jnIajySKU4o2hlf7EJu'
+              'gqBTsFQwJE8in1WDTSgvmwZbMduGm09gPpoiYplguheAx/LU84S5cMv61iVYeK/xKwborGsS/NMalX9CMjwPQSOhQbIDW2qJeTgNjDHH4ssFQkXnJNglAosg'
+              'v80Bf+Lchxdq+TkCLYPBX6Cf7wTYn9PsljLA6mdCutcvrq9BMMVLO01AheTBCoy1PUZfEAt7sI9UOong3n9LDf3MC3WUEstZF1R9m+bFe9GACWXZFfyx5zs0'
+              'rG6spxDFwv6gICbUhTkBa6nwf/v4zhaRDWHxwb2Jxtb3cTo3r/gN26MkgFlA8M9+D8AQJ1MNSAucEwRUkR9UEoM1CzCoImDx+HGPzYNxmd5qzcPrpwBPQBkV'
+              '8iKVUwZNGSEx9n8AjUraiIBg0ye/AKqRrOKFbA4vkZY30YO3ZpTY1lsw8i12DJUQZl8L2Mb/b1aqTD5BYpEksSe29YP7ACxZHOkHMEYikGBgeWS15RGRrZpV'
+              '5vIbzJZrJClYOSJ4VKD9jMdAbeNXsIFrg8igfNdIanj4GZgHo8hgw0sL3rRYBGYqprkZaDZtiDSHwSRVOrVYjsfd8EswP+LWLOHncwSGrF6Y89hiXCM7vOYI'
+              'r49kUdNzjG1Dv5kJBrL1BM2CL/Nsm2yPxr2w2ButS+gLk9tEtk+s7hBfYiiRNpH9wJfBLi6grBotURdvUO7etu2NsMQDyk73JIkcjXsBLVfSBkmJbZURDqJM'
+              '5ssSZt6QchRtbDnZ+G2jDRgju4xjDMPcWmBpBbdSbtTuD1ju0qgS7o0hqJ9MaZFaD2aZPp5iGx/IusES2aNm8C51TUiefK7EC4wuiN7E0dbc53KAFTVGTO5s'
+              'SkmSMBB4HtjFAIQEGDCfZhGGc5TI7N05MDfi2tuInKLLq/Cma65BVxhdzFq6vIpvPPoukUjBGdj4c8CgKTFoIkXcHp1C4KccYaLFFHSIyDGKpGOUCgcqJK4N'
+              'geP+AH6T7Lx48jmlY9v5sTBtQTXgh57K2Ca99SN+2Eh8rUdOX1mmNq+eKtMcP33R9a9f2MZbmdBWyGxm0NF4o45iaPhf+Vc7FuGR6IwzlUkVyCOiTKr0l1KO'
+              '34BZEmNe/e/TFFuzVIJWm5IIq6Ssjtvvg36o5Va08DZPUlQE0Ud0X/KCPskVEK/skXAA5UKYY0paMa+14FkICl8LApiDheS5Q0HUJ5sjJEk4E1RniC8jGWEl'
+              'eahbGj5ifOufOBUdkmzZlqUJT/tMhzXEKFyMwNJoLFswGVUAuf908XVxsNTEAXExZoa4uBDinR1KURAEmsjjzB33LeRlhVNQqYf4VKRXQ1lxPbdJwDRQpZ5h'
+              'IZBF+FEu+qbSRWAmXXhCViAaZ+JMNspkwmv8CLjrmm2nnNvkS2PaUTzaCZykCRcULaoA6Pq/kkWGsv0JMf2VMdEcHh2QoPi/gktO/eBBa/XwbNwT0mxhXdqj'
+              'Pub3atLI21o0aaRyREAdE0Prphha1OTakkDcUqTKQPtH+dr7iX7sfLda4fAEr7MQJRXJmphkzWwGb+qk1rPexOsNMPOZNCG+qdCWFluCunhqZl9eZpyDPbiX'
+              'CWCb8ozUBXGrCPP4jW/hVQaA4MOYSXG3rsXdQjDPE+Z33fmfKLmtKfx0pCGy9yjcwFb+Rx5GW57XJjG3SVaWZQjeMoypPomPgmRtVclMoSAK04MwzIoX5o6F'
+              'II/BKBEBq107YPU14KWsXklZvZFBLGAL/H1i0s5dKjv38cnP8fN59z5yLYBrLinuQi6bMOQtzD2GWbnvbbSmZldARPc3V31ULmBs8YXyMmvrfl4bzFvRM4ii'
+              'x1nbkcDy5oatwHDxFCqrfBY7lmBGM7ay1DEHweCgGU6WeML6D9GAiH/QNxAp/mLn6YYL+CkwotyqKgszJQTBHoCs76LAmz893dsYZa5cK9A+koEPSIvYFiqe'
+              'UNFfwfpNJEtiVgo8QR/JgO7Mxi8UtPj19cc3GPcIYsoqYWRKINnGZ+xviRFUikAR9Ri/p3OMIwqm0xRdclwJFbtcxvsIxuT/FwhQVSU2fsEFeJgvyjIB828D'
+              'JtyiRsRTTeq3/tUN6aeHSl2IvJVgdWDWyqUN3WQRRxbZ1ywCPgJMP5gh0rAImfJw0ezY+csqlDmTn7VEQY05BFEs43ej0AKShbpKkpOsJmhWOI4F2Bh1tDlZ'
+              '/dd//m+0lhAKppOz+PTmykfxKclWsGAiLFW2qgJyNeHXz5rJpwv/VpkfgkhlKcqOLbJhr0RoiMj9yunfKClUKF3hInwOwQYFnBsMGUrDSQsyBoXZczD7U3Ic'
+              'lAuoe+Nn8IfxqyleTW9gKMqngmrqEp5SPgfxU39yAbPjW8CLXZUpHxt7qkcOYk5LfS/y+jYjEjPzwX8oy4DEqSDqyHwAg3QNnr96koIvtmU7IULZrb3d5Wty'
+              'GFaYC72oxC8ji8jLRZy3Jh3MtZ+LSLGy7VYyUdAMjTwP0+8/aYrpYWbTdz8SWn55ek6ASBVTJ3KvJHOdz51M8yCiM17mzlKJ3W+rtO40DKl5d7I++DlKNAFY'
+              'KuNVM0lGawlokYY7/NSOjbs9WCECFcI3RaoLxAPRD32GQDyQOkUZkalfW7PCbWSR+AnBvGS5uF7UpmZM2hIq0a4SkXIQ2FMmMa+TLiroBERv0g3eAQDCr6kt'
+              'FIPbYknBDBDGy30yA0LebjmGETE4JT5siq4gKEhyXYK6o6Td0Y8xfX/IrJMyJnaIyRExbQgIEhRkwP1///X9Oz9gyRNoOkSL2FaDaFr7W8xEH93RApTcxwPX'
+              'L1+JHQhGtPDp+RuJ6suX3SikVSz8qiUamC/Fq1dnosZlu+a7YK5Xi/EWhRg8r+oggmi+aNMR2iACD5pF0YJTbHY6Bqna+6R3uqTTNAStev0svJhaAPidTmeS'
+              'kwuPKd2ATGYG70Q2loPHVIU/bGEIHBtbBiQPajA21DQOvjHyuaKATe1pt4aLB/L1wYrtTmEBvWA4Fr+UqnckQrQw2l/gwpCMbWCprwx7AeJLbwQPLtxSK2ph'
+              '9PnKdE65URlkCAgChXLgSkOJsYNWtMGsebzVm1HffqV2KAAa7oqvtgC29a44Rqe0vrorDLAQGthf2mJTLnqS1Uwsrerrgq2ZEEfTnyE8Ej5113wRFRoGnkUf'
+              '+o+4zN7kk0eFP/X62fof03Sj183oHmq+lopKwxjMamKQjEAKxa8Qvrh8dYZPD5r9INZmGrORS1SCmYUbhNp0TFx7VwcsWsjDzVBw/T+vMXPQK3hRQVJt04H+'
+              '6O3B67cLonHx0ngltlZUsL5GmS44UE7n9Qs8U02jE2Wrqmvn8vM6KIxFajymO+M+AEMQjECQitns1Rm8lQCcAQQ6MNV0gdMInYl+qlZb4MoNRdg/NtN+jbu6'
+              'oY2Kgej2UnQJAFYvUJDTCwBLBwg6bM3Wz/xeE020U49MXaETxco5qj4joAgGhZug5b/s5eTiN67RivlZvaznVo5Q7749HuHd1vNzAB5SS1usimc6CHhvPbV7'
+              'PugNN1UjVlpE8JlYvZ7wdrUPVeBFYZrOAxlklwLbBLSMaIBhBHd9vAoe4Ao3DOMdpRKTbxrjQHBwMV3itIJHgdmctzahRGKGiTF1iQAP+16/r5iz8f5Hmjv1'
+              'qjExX5sl2un3lUn6kQRWPSG1FH/CV3LDwJ8SJs918UnMUd2FEM9P+Pxw3luV1SZvvQFQuBRNsZ4+v/7n12j2WX7+Pn3QBEsbZWBW46ja9hDyVyUEmuQgeE/Z'
+              'oi2WVI/rAVBeygbZf3UO1V4tfRrFjlqtEO7h0vuQSvDpldgTVg1DlGuC/8uuUEyBAxf2TUX8dbTpUiQNfHUmShyUFCuxl/jzbBlybfMwoK4+4aJmXfRMwFoP'
+              'AryDROCJQP3K8MU2xxaSw1uBAZ2PPin/QJFtftC4nHg1i59ETBCkaDXBTVlw+F51hpuPdZgW4KsdF3f/Al/9LdVITfr8XO7VMt8UWWx0jR/Fd9l17pM23pOq'
+              '8S8xkNglDf0DXXK/jtVIzER3IjU+eNWVpGvbHFKZHmMB/bLFC7iHWGPOI2bgqwiaii7l3j6xxvAvGUPK+IRRHdirTQr4h7RZjVzZqzrGNYv2yThi0dJg/6d1'
+              'UeDyItmiK2VOPQqftjrLgA7cLZlYorKysmirF66fSWuQg+UtzDaxCQyDYCLtJznGt8oAfpQX7NZOE/xS2C15v482XZsWWyrz+BacVzAT3u9EqPOXOe48AsuP'
+              'XPZj7amTn/BMXcLT2jltg8rz0HzUNx5YT5adim7MR7anIwNoc3i4/lMUWQQo4LlYxlVYqj1BC2Mor1UxjMBXE0ZIe/+onKScognfKF5thnzE73lKrY8ByW9U'
+              'U7sY0VSoAxMy07e/MwMC3a60joWB652ZVCOqxBW8efALQHYKXr5YoIa+saafslXl0cQwaXfqDm8+mfAXWhU/MW4qTERMXy5VfMDtPVnxiDoD9w3juN6bmPz9'
+              'xLGe6gX899qmEWy48E8oJAEOnvbxnoAlN+ny6qoRQmD8hl3VoQF2Ut0rD4qdFOpR7Rox/DAfIBNdWvVWOD74Rr24sQhX1y+6wfFJlwmXoJaMOiaW9rkhA/z5'
+              'ZaPtFhR1+9yqqfqk3uh8UVGf8J6sajIKdvCqboDC1Y1v5vgYzGWF+AkoMmXtVQvyVDJKqtYOHZ9XQfRWYSUkrItEgylpVMZ7xftBDc4HXBuoHWVejUQES45j'
+              'WkVCalRzS9uw/A4oKLC1ZCeVyeD7/ga8J7RNZuBqGvT9Zfk5U0N9+B63Oxn5BhTA2hDf4qXwtte0KZpNfUqXuDEpwj1UWbpbrUFHMHSSQHXQ1zLB6hF7Kw1w'
+              'D0eKSVXDrw3x9V/6TCvts8KvvuOO6AJUh4Hf4aaiFXaEdWWJHMQVIExxHDGYX32MwIUXVFKF9SnWj4RSNSitzpqmAlGjKoBWQIOsgGdkGbWs1yxai+BspmyC'
+              'AieB1IVcTPfaESFTI3jci6x3cOL7KkmyiAHPbGEJleWiLLfYIc6FMjig9ZfCIqhMkIZWVicOQIeKrUaV00M/Lxvf97L2NVynp3kNCqBhcXpqou8gE9KrRTeW'
+              'qzKsCXZZmnJg1XjkCly1gBjuOC7MUVpxtRLAGnsshv3p2NKp/ndNbuqwnoQXSvaLQEc1x/XkiriDpbEhn5kVk1OgoJWAWktWzQ4KipTSx4qIaESzLVM3/f16'
+              'jm8Va6GhyckjgCnV39KKlWGcwT8QmxWSpTLEl7lG4j8KltG7/sVsV6qpWLiTOsmfZNXL2l1sFihLIW9x6xSu8M5oy1QtnkUY4mgVTRWjb/9MoY/AZz/jpi6x'
+              'fPk6iTYE908ZoNn8N8vyjr/5TaOUX02YYsfaQ6vmgr5aYGNY9/S08R0DprQulJI68PQUy2GSdqhevcfwJheLA2g34SYYjEhTkjtat6vIymFg25IcEHs6tDGK'
+              'FyKEf1T7yaqAn+0BEvsCd4K78OMflWgsS40x68ZmakWKdB8zY4oxvS5LOn5+ekpzh1wtniPk+Eb+Vh8/QFvJrJdwLAZygoH2YfKg/Qf8honFgDMZ4C6w6bC+'
+              'uZe7+z6F4NTEZFhqk/Mj5utXS0kgZlIA44HwKQLhaEM2VVtlM9L2XVJRFJOD2yiTx0/EAm3dy2dTTD/0RkDrh6Za0L83dfDegnxC2sHF7Ez8NI5i0VIRtH5B'
+              'y15NwEHF3PGqFz6riKmPHwOj9dKcFnBzUB5hvIP5NOVyummJld0ZtieKkuKU8WhPp8v3z7IHORGgv2P+jvYYQkH9wxZ0QxPLYOhC0dO1JP7qUxdP+kcI/0EW'
+              'TGXmFWjmgXXaVtUHmrZ6IJz3+p7CrfWtiJzV92TaHnVF2rbTjVXUTMIvVkdtKdzp0LCjiIB/1w+A/YIjlFOrfTCJn437KIFhGrqyuv72r7hhzd4Gi09Iy2CD'
+              'UHgTK9hqZ5go6fQ7/K9OX+sQBBxRFnkRDYMgbH7aE7SM+C5P/XEMsGvFJmV+1pbt4qPOlc6LDtUajvRADgtNrW9l48NOcVjuGHapbkEuF36o0bIqP6yqRQYb'
+              '1NX8I5VbAyrhHrZC7JfTEARaYA/IAdHQ1iwtxxdXIHJ8B4yzDXYYDfSqaPiBWvqak6m39KFqSdbUQPsBQEMOFOBlzd2DtMmOZBFItm97HGX5RtCi1v7f0LiP'
+              'PgQJj4HbWWtnFH01Coq3tur+XRBUpgTUXRotjEwcehS7j5DW2rTVtD6pFG+0oCS62ttD+xui4lFcAOlKs1tVekOn5VJQsnjUU/nseIjP6NvuCJeKxn3lG9Cp'
+              'T+omqbppSOYL9QG2n1Bm+0cxwUL8tCGuFuKGo5NC7sYTv7gJhi38cJZ6RzbTiTKsK8fAlJNhsR1UEbvjjh9TXFjHN6wt2MHmPtZ9TnMf2dgmIaq8nQq0Zxs5'
+              '7LDaE4dT9txJzoXVmOY35sK+DzJ0DvGQIpK0CHdRkEYeehQnOBlSO57HhEvSNp/xK/TNblBXoQ6pPol9iJW5/+yQiNSOv2zS3rw1Bv2gZvOgKwBNq/kiaPLZ'
+              'ukA/DaBQsjXjmGjQbO14vlDfZcxoByQdMZYrCDHPLv4Bat1i2O1HMFyR+QlbwmET5shFfaYnkBuW1DFtdaxHbOQMZ9yTk08bhyoKUBs7K0qgXUBzuZdzK/dy'
+              'LuRezl2179MWF/X2Tzx2oZ6qs9AofaqTE+2XSlbITT6B3XTxQPS1H0lf1cePsN9HgEipueuCDY+RvFmw0J6jAx+HiqE29Y0cNIPlzqNfTYX5Q8GLFcCROD39'
+              'AXVlulrh14LqAyPtcc6IcMhbj+k0OX5hEDe40uETYgXcVp/813/+r8LAeQH6CgphhiJpkWrbbWcYgZFn4OkBaQ/BKtVyRlX4b963eKfacCZH/A+y/NrAn54e'
+              'QK8Zbn+AUpCUTj5EiH80d8FSURN/CBgV1Kwpop8an+f9wrPUSBMY/n2KMSDOjSXS+xIEopFHDzBqsPkNSrtgJHgcAQ/c8ZieFvc8vqOTUAA13GNNcREt6Rca'
+              'EL/kOHDVEF5gW3QBjSQFKON6k6HYNNnUYsBY5D2IM85XQe/LTdcyZz6e6ZTcNIM31tkqYmZrixi3KdPnL0sg2SJ9l97z7E2Qc9qiLfeIXfZnVfDTKyhVAZ3l'
+              'BOKiU73wPxJJqWR6KXabWdfXeRffcbywZtZMlA3KILHEI3xwfb3YO8x9guvra1vcDZ6gOJ1Ihad5CWPAQ6pyJFpdeMmDTQx0Cy5hijE29RJvy7wK7YlLGXAo'
+              '5U8YR9syo68+qprQYrosMfOauLW71l/OItTEJ4k8if5nRn1sqP/aOAkg2cLVv0OtG7sjQMoIpJO0PvOLkclyCZIaJnFRAlVlj2VQlGiKlLukiOIyAJlflLTt'
+              'phQbC0syIMs8ijH3gH4Et7AaA7a7AiCoRHA9Oxx42zk+GnuGgNfHeIUeSK4GN7g51RMnT8zkyrmxhErY4yx6Ks7L6ulshW2ZmFCvcbgB/O1mkEl/+3SVXLk3'
+              'TYK/efIImTi5DayUeOKqQpjAnsDkKtiWhPUFB7VaysyRJcZ5dVSm0Jclh4vX+nBTHO6Tl8nXtP9Ye51h1SdPJuvQBN2X2p1qm7g/YdYUiqXhLmr8Panj2qen'
+              'IRmr/6Cj6CLiJo7dXPpgrmINuH7lj/ug7pSspGeamPy+OlcCliqGiSIQU58xPs2C6v7vJM4uVLaQoAlmUn8o12UL0Bkh/xA98Pgj6oSydHAIWsRbOGlFJ0Fg'
+              'RaIb/UUAL2TDKQAApi55Gw8oMt2FtqE2tSlUYCZ4pmR/7xVs7QV06rYe3T/lRlpNRgrefgdiOcj+hgmAMHzRB9+zYH1tPUhu47+66gP5fbdcnveHuAjErmzX'
+              'FU8m50NXPBmciyfT6UiWGQ3oSRiGk7l4Mp7ik/l0cT4diifnI3wy6YfTYElPHLwfh8EiwBI3VoKhujeYl+gTqkEAqGueBGXZx08knp46+DPDRSLgB9ympMn5'
+              'GgO/6b768UBzm+i+r7xW2ltnNV0reYwhBHzfA77xFLzPLwpwlLP0ln9Cy87/J6omdtKvv68svkw9dvVPU8P0no0dkH5pzx5BC3O+ipIPQAlo+djoSBEd+vak'
+              'aw87KTxbxek8iF/H23UAFA5PzztppzNo9eIH+A1u/Jq31lHAIuoHzAgiNv6wNXtRJ+o4Y7TrXLeTdgfQTQbGBn04uvpCfd4b2BP6qL327fHBpJPC8/NO1sOO'
+              '4O2kruFgY2N4ZQ8tqxOy2LedcV3XgcF03U5mdbJOExZqaNhsCDcEIC5+xfOs+DX14Xl30Y2hIHQOrrTCvKnbTv/2bISmGf8WJHG4xNAmCVVK7LMTmXdwhU3E'
+              'Yetl6M/wsDpZpskSDCud4dJpQ6A0eyl8lEVCyDRpTdKZPFEPNj31y/RuZaeB6khWvcpYeCOK09d9Ex7nLG+Im7OBPUALMzjLL1I8wBIrGk6Rhp02DeeChNVH'
+              'w9XLwNeDa51MHXTM0cbSXtFJHv31RfAquQigyaJeECxYdWIyuwpAh1a3Id4q+RhoXyifnotC2/TeLM5MMWRc3EABzPBz6xZwQL3kaA8ZSdq0yVTDQdceTepP'
+              'xDts1AnAaGowZypw9xG9I95ZMDPpRdaZy+qvq9vDEfQ57IBCiui78Eygtj7zuMczqV51Aq1e4FabBazGVhRh4DdjrI0CzSW12VvT8j5ra55iTb9Z5W2jzXql'
+              'v12qEcwVp0yqEp8Pl/b1ymG62QTJorEwcnSXil4pjuZZkD2aBwHjRqkPplqW18qpWP4R+NQ2//rd31h1qOTIwWgqgwYZZTwoggw0sU0rUHQqTwOrLMUekcOA'
+              'pepJ+LEHEdk0oV24lFRBBjPAa741K+prR4h7dr/vsG4FDpk0nXapM4djPpWfMftEK0r/7Myq1UT1HjenUhCzFfavCvxxdK1Rb34vHXltoRHssIUsbebBkuOK'
+              'rKkvxFL4/T7AbfN1RhOREgY38OIrwdpWneWEYgdnVOnJwphBQBP0+fU/DRkaWlAIuLX+r0D9OwuOTT/NDIDxxTrY1AA16YPoIlOGboLq0yK99sPltjf6vMjF'
+              'lSbiIniovP43csmuiuU+He6JaFRWS/di9wwusGyRM2l8lCZGXNUj3M93uLdDbCFrdFR8DTE6X4AlFtAxR3WHewgIfBFmfyeGbSGPfI3nbvmj2OpKreNBznr5'
+              't4pogX5UnI9pj36sN7yAD8AfVViReFIEqPHwdrp9u6E0kgXt9ApWgfxY+VHPA12BDS+Cf/BH3OcQFlkMl8q8zMAFPuj39LQK2DOzqoK1ZUMWYuggc8o3AbS8'
+              'w75m2sKJCBF5gT2Pd9mfa1AEX2rAT47IN/Q4gHUCJj8IQ9POqp1Up6e6wpGcjqn0zCNjVGE8AZyp1yxOT6/AvSUnF32HemWVYGvFcY43XyuZvB5Vs+ZMbbf3'
+              'tG3zSI9opJOo+Ug57Zv7OQXxggfB/g0Xbep9mMqPUAd3YGS6jVk5m6D3f0VGEivwXswKsGG896zxxXivdQz95LXMiSpC5SY/Qpt4AL55+jjwi6v+DdharYNH'
+              '1BLdYKnU3+MWLsCCyCKLN4j8baw9xBuMUVDCPIxP0AWWSncZLqrBD76nbWn4ni5A+oIrg3hLrxCUmy7tvq9yrV05N8pZE0eK8YmWGCkyA5aySPks4XMnPmkX'
+              'Bi75gRXYWBwNqrR1z9YUtIxV868uJgaHjrDKUaEOtUeWldNWEiSeX0SC04LBXEHTYvKLq/SG5bW2EKJ9WW8ZQP+1HUlADo58CtxoMzQr65kpf4rTe0p1Rmgv'
+              'xeyUOCmlmAkLKhvX14Dk6/uuNVN5CeV2rYtbzjGmjOD5ElbW98VODpwTHxlSTinDxViiBtwDJ8hA41GcZ+QtOc0eVoeGXWpjK8ikbuxIxT7RA6Y8Kq6GN+KE'
+              'EZPH5YGMM7kpEovP8D4SgXkFCkZQkBX8Qj+OzsxIbU7DxIhCatBdJhYkZD7eWhX9sePZ4yciDpj2l+0sy1eNXe4vu0H3JYzmpTV7fsfMEwvVlnH0gNR1aD1F'
+              'puIzuX2a9VmK2bOAkTCeAw8GuMn30yaI5R5tEOI7MRnvUEzjXlymsCNUr8I23pUltlXhLsA9artsGYRC/CG7BGCN0Oo929PUKdaHRyvcJwX3f8NfuEflFXsI'
+              'RIGWNQt5FmyiEBsSVyQJ0oQCmfiLa/FpusAm4YdkS4AnMcVqPF6hncYUxD7BT6On3NBQYYjDpxU//HIMjfv7tChiMfArNTaNJCsy1UgssESzbwDLaK+4WPM1'
+              'ZY7C5AKvsyx4pAS15l7mExi4T0yeb1d5GcBXtW6kBajlrm4kqz6yrUGRqtV9SXj92nGL6oypPOTzbGf14fAEyYuEykL3IPH0fuM4/xu1z+Ekm4Ee8t6jLpLk'
+              'j3nztLpC1cnVwq/vIux/ZbtgH5XdOr2vdNuPYjnP+4Etgyhuwiv6fGM21ujEwqrIuidW6SjtXpCkxRrFYSvtNG2+YNUXLX5m4sNzoOC9j0ytZ3h/f6pyLfx3'
+              'cnNTMu/DrQLhe75J0T/F9N1fe93O7DCz0emXTd/8vw=='
+          )
+          for marker,replacement,expected in json.loads(zlib.decompress(base64.b64decode(create_delta,validate=True),-15)):
+              assert doc.count(marker.encode())==expected, 'Unrecognised Create interface'
+              doc=doc.replace(marker.encode(),replacement.encode())
           target.write_bytes(doc)
-          assert doc.count(b'0.19.0')==4
+          assert doc.count(b'0.20.0')==4
           final={k:digest(p.read_bytes()) for k,p in files.items()}
           index=''.join(h+'\t'+k+'\n' for k,h in sorted(final.items()))
           print('Verified files',len(final),'index',digest(index.encode()))
@@ -742,12 +952,12 @@ jobs:
           '@
           $pack | python - $root $state
           if ($LASTEXITCODE) { throw 'Payload verification failed' }
-          Compile 'out\ARC-0.19.0-Setup.exe' @('/resource:Setup.zip,files.zip')
-          Compile 'out\ARC-0.19.0-Update.exe' @('/resource:Update.zip,files.zip')
-          if ((Get-Item 'out\ARC-0.19.0-Update.exe').Length -gt 9000000){throw 'Unexpected runtime or model in patch'}
+          Compile 'out\ARC-0.20.0-Setup.exe' @('/resource:Setup.zip,files.zip')
+          Compile 'out\ARC-0.20.0-Update.exe' @('/resource:Update.zip,files.zip')
+          if ((Get-Item 'out\ARC-0.20.0-Update.exe').Length -gt 9000000){throw 'Unexpected runtime or model in patch'}
           Get-FileHash out\*.exe | Format-List
           
-      - name: Verify acoustic plans, saved sessions and offline browser rendering
+      - name: Verify Create and Lab, acoustic plans, saved sessions and offline browser rendering
         shell: pwsh
         run: |
           @'
@@ -772,7 +982,7 @@ jobs:
              const ev=async expression=>{const m=await cmd("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});if(m.exceptionDetails)throw Error(m.exceptionDetails.exception?.description?.slice(0,500)||m.exceptionDetails.text);return m.result.value};
              await cmd('Runtime.enable');await cmd('Page.navigate',{url:pathToFileURL(file).href});await wait(1400);
              await check(ev);
-             await cmd('Browser.close').catch(()=>{});
+             await Promise.race([cmd('Browser.close').catch(()=>{}),wait(750)]);
            }finally{ws?.close();app.kill();}
           }
           
@@ -841,6 +1051,22 @@ jobs:
            messages.push(['Sequences',scenes.length]);
            for(const t of reject)check(!plan(t)?.layers.some(l=>l.acoustic),'Unexpected route '+t);
            messages.push(['Other prompts',reject.length]);
+           let waterRenders=0;
+           for(const [phrase,tag] of [['a water droplet on glass','drop/glass'],['a pebble drops into a deep pond','plop/water'],['a small splash','splash/water'],['pouring water from a bottle into a glass','pour/glass'],['a fast flowing stream','stream/water']]){
+             const saved=plan(phrase),layer=load(saved).layers[0];
+             check(layer.aqua?.startsWith(tag+'/'),'Water route '+phrase);
+             check(AudioTools.key(saved,layer).includes('aqua'),'Water cache key');
+             const bad=JSON.parse(JSON.stringify(saved));bad.layers[0].aqua='drop/metal/500/0/0';
+             check(!load(bad).layers[0].aqua,'Invalid water count');
+             for(const sr of [24000,48000,96000]){
+               const pcm=render(layer,2,sr),[pk,rms]=measure(pcm);
+               check(pcm.length===2&&pcm.every(ch=>ch.length===2*sr)&&pk>.01&&pk<1&&rms>.0005&&Number.isFinite(rms),'Water signal '+phrase+' '+sr);
+               waterRenders++;
+             }
+             check(equal(render(layer),render(load(plan(phrase)).layers[0])),'Water recall '+phrase);
+             check(!equal(render(layer),render(load(plan(phrase,961)).layers[0])),'Water variation '+phrase);
+           }
+           messages.push(['Water PCM',waterRenders]);
            const metrics=t=>measure(render(load(plan(t,34)).layers[0]));
            const oak=metrics('one tap on solid oak'),glass=metrics('one tap on glass'),felt=metrics('a single step on carpet'),gravel=metrics('a single step on wet gravel');
            check(glass[2]>oak[2]&&glass[3]>oak[3],'Glass brightness and sustain');
@@ -859,32 +1085,73 @@ jobs:
            const q=document.getElementById('prompt');
            for(const sample of ['a key falling on tile','a slow walk across crunchy snow','three footsteps on floorboards then two knocks on the door']){
              q.value=sample;q.dispatchEvent(new Event('input',{bubbles:true}));controls.outlinePlan();
-             check(!document.querySelector('#create .primary').disabled,'Build button '+sample);
+             check(!document.querySelector('#arcGo').disabled,'Build button '+sample);
            }
            return {messages,errors}
           }
-          function legacy(){
+          async function studio(){
+           const b=id=>document.getElementById(id);
+           const check=(x,msg)=>{if(!x)throw Error(msg)};
+           async function until(predicate,msg){
+            for(let i=0;i<440;i++){if(predicate())return;await new Promise(r=>setTimeout(r,50))}
+            throw Error(msg+' '+b('arcNotice').innerText);
+           }
+           const fill=t=>{b('prompt').value=t;b('prompt').dispatchEvent(new Event('input',{bubbles:true}))};
+           async function create(t){
+             fill(t);b('arcGo').click();
+             await until(()=>project.design?.prompt===t&&ready&&mixed?.peak>0&&!b('arcPlay').disabled,t);
+           }
+           check(ArcDesk.simple()&&b('arcGo').disabled&&b('arcGo').getClientRects().length,'Initial Create');
+           check(!document.querySelector('#create .primary').getClientRects().length,'Unexpected manual controls');
+           await create('Water pouring from a bottle into a glass');
+           check(current().aqua==='pour/glass/0/1/1','Bottle pour');
+           check(new Uint8Array(AudioTools.wav(mixed)).length===44+4*48000*6,'WAV length');
+           b('arcLab').click();
+           const cup=document.querySelector('.arcWater select[aria-label=Container]');
+           check(cup&&!ArcDesk.simple()&&cup.value==='glass','No container control');
+           cup.value='ceramic';cup.dispatchEvent(new Event('change',{bubbles:true}));
+           await until(()=>ready&&current().aqua==='pour/ceramic/0/1/1','Manual control');
+           const saved=validate(JSON.parse(JSON.stringify(project)));
+           check(saved.layers[0].aqua===current().aqua,'Water settings lost on save');
+           b('arcCreate').click();
+           check(ArcDesk.simple()&&!b('arcTake').hidden&&current().aqua===saved.layers[0].aqua,'Create round trip');
+           await create('A page turns then a pebble drops into a pond');
+           check(project.layers.length===2&&project.layers[0].impact?.material==='page'&&project.layers[1].aqua?.startsWith('plop/')&&project.layers[1].start>0,'Mixed sound scene');
+           const keep=project;
+           fill('A kitten meows');b('arcGo').click();
+           await until(()=>!b('arcNotice').querySelector('button').hidden,'Optional model prompt');
+           check(project===keep&&b('arcNotice').innerText.includes('Local AI'),'Fallback changed project');
+           b('arcNew').click();
+           await create('An eight second loop of a gentle stream');
+           check(project.duration===8&&project.kind==='Loop'&&current().aqua.startsWith('stream/')&&repeat,'Stream loop');
+           return 'PASS Create, Lab, WAV, mixed generation, offline fallback and loop duration';
+          }
+          function legacy(snapshot){
            const out=[];
            const tests=['a laser beam','fire crackling','a gentle wooden door creak','rain on a tin roof','a pebble drops into a deep pond'];
-           const oldLayers=['strike','step','bounce','drip'].map(type=>_api.Recipes.source(type,1,1777));
-           for(const t of tests){const p=_g(t,'One-shot',1,999,_ui.currentSettings()).project;if(p)oldLayers.push(...p.layers)}
+           const oldLayers=snapshot||['strike','step','bounce','drip'].map(type=>_api.Recipes.source(type,1,1777));
+           if(!snapshot)for(const t of tests){const p=_g(t,'One-shot',1,999,_ui.currentSettings()).project;if(p)oldLayers.push(...p.layers)}
            for(const l of oldLayers){
             let sum=0;for(const ch of _api.Synth.render(l,1,false,24000)){
              const raw=new Uint32Array(ch.buffer,ch.byteOffset,ch.length);for(const k of raw)sum=Math.imul(sum^k,16777619)>>>0;
             }
             out.push([l.type,sum])
            }
-           return out
+           return {out,layers:oldLayers}
           }
+          let completed=false;
+          process.on('beforeExit',()=>{if(!completed){console.error('Browser checks did not complete');process.exitCode=1}});
           (async()=>{
            let original;
-           await browser(uiAttach(html),async ev=>{original=await ev('('+legacy.toString()+')()');console.log('BASELINE',JSON.stringify(original))});
+           await browser(uiAttach(html),async ev=>{original=await ev('('+legacy.toString()+')()');console.log('BASELINE',JSON.stringify(original.out))});
            await browser(uiAttach(updated),async ev=>{
-             let after=await ev('('+legacy.toString()+')()');if(JSON.stringify(after)!==JSON.stringify(original))throw Error('Prior renders changed '+JSON.stringify(after));
-             console.log('PASS old project PCM comparisons',after.length);
+             let after=await ev('('+legacy.toString()+')('+JSON.stringify(original.layers)+')');if(JSON.stringify(after.out)!==JSON.stringify(original.out))throw Error('Prior renders changed '+JSON.stringify(after));
+             console.log('PASS old project PCM comparisons',after.out.length);
              const r=await ev('('+verify.toString()+')()');
              console.log('ENGINE',JSON.stringify(r));if(r.errors.length)throw Error('Acoustic checks failed');
            });
+           await browser(updated,async ev=>console.log(await ev('('+studio.toString()+')()')));
+           completed=true;
           })().catch(e=>{console.error(e.message);process.exitCode=1})
           '@ | Set-Content -Encoding utf8NoBOM engine-check.cjs
           node engine-check.cjs
@@ -907,7 +1174,7 @@ jobs:
           # An earlier launcher fixture reads the candidate manifest from local files.
           # Only its transport differs. The pinned key and all signature checks stay active.
           $src=Get-Content .\Desktop.cs -Raw
-          $src=$src.Replace('0.19.0','0.17.6').Replace('u=studio.UPDATER;u._check();',"u=studio.UPDATER;u.transport=lambda url:open('candidate.json' if url.endswith('.json') else 'candidate.exe','rb');u._check();")
+          $src=$src.Replace('0.20.0','0.17.6').Replace('u=studio.UPDATER;u._check();',"u=studio.UPDATER;u.transport=lambda url:open('candidate.json' if url.endswith('.json') else 'candidate.exe','rb');u._check();")
           $src | Set-Content -Encoding utf8 Desktop.cs
           Compile 'earlier-launcher.exe' @()
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -931,8 +1198,8 @@ jobs:
           $ErrorActionPreference='Stop'
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
-          $setup="$pwd\out\ARC-0.19.0-Setup.exe"
-          $delta="$pwd\out\ARC-0.19.0-Update.exe"
+          $setup="$pwd\out\ARC-0.20.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.20.0-Update.exe"
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
@@ -946,7 +1213,7 @@ jobs:
           function Confirm-Launch(){
             $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
             $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-            if ($page.Content -notmatch 'ARC 0\.19\.0'){ throw 'Studio endpoint missing' }
+            if ($page.Content -notmatch 'ARC 0\.20\.0'){ throw 'Studio endpoint missing' }
             Write-Host "Verified desktop server on port $port"
           }
           function Stop-TestSession(){
@@ -964,7 +1231,7 @@ jobs:
           Set-Content "$state\Models\small-sfx-v1\preserve.txt" 'reusable'
           Set-Content "$state\PromptMemory.json" '{}' -NoNewline
           Invoke-App $setup ('/S /LOCALAI=0 /DIR="'+$root+'"')
-          Assert-Ready '0.19.0'
+          Assert-Ready '0.20.0'
           Invoke-App $launch '/S /verify'
           $w=New-Object -ComObject WScript.Shell
           $lnk=[Environment]::GetFolderPath('Desktop')+'\Oddwave ARC.lnk'
@@ -974,7 +1241,7 @@ jobs:
           if(!(Test-Path "$env:LOCALAPPDATA\Programs\Common\VST3\ARC Play.vst3\Contents\x86_64-win\ARC Play.vst3")){throw 'VST3 missing'}
           Set-Content "$root\keep.arc.json" 'session' -NoNewline
           $py=(Get-FileHash "$root\ai\pythonw.exe").Hash
-          & "$root\ai\python.exe" -B -X utf8 -c "import studio,updates,ai_edge_litert.interpreter,soundfile,numpy,sentencepiece; assert studio.UPDATER.current=='0.19.0'; print('Runtime and AI libraries import OK')"
+          & "$root\ai\python.exe" -B -X utf8 -c "import studio,updates,ai_edge_litert.interpreter,soundfile,numpy,sentencepiece; assert studio.UPDATER.current=='0.20.0'; print('Runtime and AI libraries import OK')"
           if($LASTEXITCODE){throw 'Runtime did not load'}
           $ports=@'
           import studio, types, tempfile
@@ -1033,7 +1300,7 @@ jobs:
           Wait-For { !(Test-Path $reg) }
           if((Test-Path $lnk) -or (Test-Path $launch)){throw 'Uninstall incomplete'}
           Invoke-App $setup ('/S /LOCALAI=0 /DIR="'+$root+'"')
-          Assert-Ready '0.19.0'
+          Assert-Ready '0.20.0'
           if((Get-Content "$root\keep.arc.json" -Raw) -ne 'session' -or (Get-Content "$state\PromptMemory.json" -Raw) -ne '{}' -or !(Test-Path "$state\Models\small-sfx-v1\preserve.txt") -or (Get-FileHash "$root\ai\pythonw.exe").Hash -ne $py){throw 'Data preservation failed'}
           if((Get-Content "$state\Updates\desktop-port.txt" -Raw) -ne $port){throw 'Saved port changed'}
           Invoke-App $launch '/S /verify'
@@ -1071,8 +1338,8 @@ jobs:
           $ErrorActionPreference='Stop'
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
-          $setup="$pwd\out\ARC-0.19.0-Setup.exe"
-          $delta="$pwd\out\ARC-0.19.0-Update.exe"
+          $setup="$pwd\out\ARC-0.20.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.20.0-Update.exe"
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
@@ -1086,7 +1353,7 @@ jobs:
           function Confirm-Launch(){
             $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
             $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-            if ($page.Content -notmatch 'ARC 0\.19\.0'){ throw 'Studio endpoint missing' }
+            if ($page.Content -notmatch 'ARC 0\.20\.0'){ throw 'Studio endpoint missing' }
             Write-Host "Verified desktop server on port $port"
           }
           function Stop-TestSession(){
@@ -1146,14 +1413,14 @@ jobs:
           try { Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0' 1 } finally { $stream.Close() }
           if ((Get-FileHash "$root\ARC.html").Hash -ne $old -or (Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne '0.17.6'){throw 'Failed delta left mixed files'}
           Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
-          Assert-Ready '0.19.0'
+          Assert-Ready '0.20.0'
           Invoke-App $launch '/S /verify'
           if ((Get-Item "$root\ai\pythonw.exe").LastWriteTimeUtc -ne $stamp){throw 'Runtime unexpectedly rewritten'}
           Invoke-App $launch '/S /rollback'
           Wait-For { (Select-String 'Recovered 0.17.6' $log).Count -ge 2 }
           if ((Get-FileHash "$root\ARC.html").Hash -ne $old){ throw 'Rollback did not restore application' }
           Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
-          Assert-Ready '0.19.0'
+          Assert-Ready '0.20.0'
           Invoke-App $launch '/S /offline'
           Confirm-Launch
           Stop-TestSession
@@ -1175,8 +1442,8 @@ jobs:
           $ErrorActionPreference='Stop'
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
-          $setup="$pwd\out\ARC-0.19.0-Setup.exe"
-          $delta="$pwd\out\ARC-0.19.0-Update.exe"
+          $setup="$pwd\out\ARC-0.20.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.20.0-Update.exe"
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
@@ -1190,7 +1457,7 @@ jobs:
           function Confirm-Launch(){
             $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
             $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-            if ($page.Content -notmatch 'ARC 0\.19\.0'){ throw 'Studio endpoint missing' }
+            if ($page.Content -notmatch 'ARC 0\.20\.0'){ throw 'Studio endpoint missing' }
             Write-Host "Verified desktop server on port $port"
           }
           function Stop-TestSession(){
@@ -1238,7 +1505,7 @@ jobs:
           '@
           if(![Controls]::Click($p.MainWindowHandle,'Install ARC')){ throw 'Install button unavailable' }
           Wait-For { $null -ne (Find-Element 'Launch ARC') }
-          Assert-Ready '0.19.0'
+          Assert-Ready '0.20.0'
           if(![Controls]::Click($p.MainWindowHandle,'Launch ARC')){ throw 'Launch button unavailable' }
           Wait-For { (Test-Path $log) -and (Select-String 'Studio ready' $log -Quiet) }
           Confirm-Launch
@@ -1300,8 +1567,8 @@ jobs:
           $ErrorActionPreference='Stop'
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
-          $setup="$pwd\out\ARC-0.19.0-Setup.exe"
-          $delta="$pwd\out\ARC-0.19.0-Update.exe"
+          $setup="$pwd\out\ARC-0.20.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.20.0-Update.exe"
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
@@ -1315,7 +1582,7 @@ jobs:
           function Confirm-Launch(){
             $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
             $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-            if ($page.Content -notmatch 'ARC 0\.19\.0'){ throw 'Studio endpoint missing' }
+            if ($page.Content -notmatch 'ARC 0\.20\.0'){ throw 'Studio endpoint missing' }
             Write-Host "Verified desktop server on port $port"
           }
           function Stop-TestSession(){
@@ -1331,17 +1598,17 @@ jobs:
           $oldFolder=$root
           Invoke-App $setup '/S /LOCALAI=0'
           $root=(Get-ItemProperty $reg).InstallLocation
-          Assert-Ready '0.19.0'
+          Assert-Ready '0.20.0'
           if ($root -eq $oldFolder -or !(Test-Path "$oldFolder\sample-project.arc.json") -or !(Test-Path "$state\Models\small-sfx-v1\placeholder.txt") -or (Get-Content "$state\PromptMemory.json" -Raw) -ne '{}' -or (Get-Content "$state\Updates\desktop-port.txt" -Raw) -ne '53002') {throw 'Legacy data changed'}
           Invoke-App "$root\ARC Launcher.exe" '/S /verify'
-          Write-Host "PASS 0.17.6 uninstall followed by default 0.19.0 install: $root"
+          Write-Host "PASS 0.17.6 uninstall followed by default 0.20.0 install: $root"
   sign:
     if: github.ref == 'refs/heads/main' && github.repository == 'jlc12three-ship-it/ARC-Downloads'
     needs: [build, clean, upgrade, gui, legacy]
     runs-on: ubuntu-latest
     timeout-minutes: 6
     env:
-      TAG: v0.19.0
+      TAG: v0.20.0
     outputs:
       digest: ${{ steps.integrity.outputs.digest }}
     steps:
@@ -1354,7 +1621,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)" = v0.18.0
+          test "$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)" = v0.19.0
           gh api --jq '.content' "repos/$GITHUB_REPOSITORY/contents/update-channel.json?ref=$GITHUB_SHA" | base64 -d > out/update-channel.json
           echo '4306b806980ace52e828971d16b6a552e2233e89b582b481b8a49f16b4aa2f14  out/update-channel.json' | sha256sum -c -
       - name: Verify publisher key and sign installer manifest
@@ -1384,7 +1651,7 @@ jobs:
           with setup.open('rb') as f:
               if f.read(2)!=b'MZ' or not 0<size<=1024**3:raise SystemExit('Invalid Windows installer')
               f.seek(0);digest=hashlib.file_digest(f,'sha256').hexdigest()
-          m=dict(product='oddwave.arc.windows-x64',channel='stable',version=version,url=f'https://github.com/{repo}/releases/download/{tag}/{setup.name}',size=size,sha256=digest,notes='Local footsteps, surface taps, knocks and falling keys and coins. No credits or model download required for these sounds. Close ARC and your DAW before updating.')
+          m=dict(product='oddwave.arc.windows-x64',channel='stable',version=version,url=f'https://github.com/{repo}/releases/download/{tag}/{setup.name}',size=size,sha256=digest,notes='Describe a sound on Create and fine-tune it in Lab. Water drops, pours, splashes, plops and streams work locally without credits or an extra model. Close ARC and your DAW before updating.')
           data=json.dumps(m,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode('ascii')
           sig=subprocess.check_output(['openssl','dgst','-sha256','-sign',key],input=data)
           Path('latest.json').write_text(json.dumps(dict(release=m,signature=base64.b64encode(sig).decode('ascii')),indent=2))
@@ -1393,7 +1660,7 @@ jobs:
       - id: integrity
         run: |
           cd out
-          sha256sum ARC-0.19.0-Setup.exe ARC-0.19.0-Update.exe latest.json > SHA256SUMS
+          sha256sum ARC-0.20.0-Setup.exe ARC-0.20.0-Update.exe latest.json > SHA256SUMS
           echo "digest=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -1416,13 +1683,13 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: arc-signature
-      - name: Validate the installed 0.18.0 updater against signed release files
+      - name: Validate the installed 0.19.0 updater against signed release files
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.18.0/ARC-0.18.0-Setup.exe'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.19.0/ARC-0.19.0-Setup.exe'
           curl.exe -fsSL --retry 3 -o baseline.exe $uri
-          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '5D745EA3C4B3478D695F120E603A3CF26202F8421FBBFA0E2CF3E96724BC82CA') { throw 'Baseline failed verification' }
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '37CB12317D2FD062DD924DF1AFC49E06D0D56DA59D0A1D4FF87C15F03D33B7D6') { throw 'Baseline failed verification' }
           $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           function Run-Setup ($exe, $arguments) {
@@ -1435,7 +1702,7 @@ jobs:
 
 
           Run-Setup 'baseline.exe' '/S'
-          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.18.0') { throw 'Baseline mismatch' }
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.19.0') { throw 'Baseline mismatch' }
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:LOCALAPPDATA 'Programs\Oddwave Audio\ARC'
           $state = Join-Path $env:LOCALAPPDATA 'Oddwave Audio\ARC\Updates'
@@ -1449,11 +1716,11 @@ jobs:
           sys.stdout=sys.stderr=open(folder/'test-result.txt','w',encoding='utf8',buffering=1)
           import studio,updates
           u=studio.UPDATER
-          assert u.current=='0.18.0',u.current
+          assert u.current=='0.19.0',u.current
           feed=updates.config(u.settings)['feed']
           assert feed=='https://github.com/jlc12three-ship-it/ARC-Downloads/releases/latest/download/latest.json'
           if os.environ['ARC_TEST_SOURCE']=='draft':
-              files={feed:folder/'latest.json','https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.19.0/ARC-0.19.0-Update.exe':folder/'ARC-0.19.0-Update.exe'}
+              files={feed:folder/'latest.json','https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.20.0/ARC-0.20.0-Update.exe':folder/'ARC-0.20.0-Update.exe'}
               u.transport=lambda url:files[url].open('rb')
           server=studio.desktop_server()
           print('Desktop port:',server.server_port,'Live or draft:',os.environ['ARC_TEST_SOURCE'])
@@ -1479,7 +1746,7 @@ jobs:
           with server:
               thread=threading.Thread(target=server.serve_forever,daemon=True)
               thread.start()
-              assert wait('check','checking','available')['version']=='0.19.0'
+              assert wait('check','checking','available')['version']=='0.20.0'
               wait('download','downloading','ready')
               assert updates.verified_setup(u.path(u.manifest),u.manifest)
               wait('install','pending','installing')
@@ -1498,17 +1765,17 @@ jobs:
           }
           foreach ($item in @($log,"$state\helper-error.txt","$state\install-error.txt","$root\ARC-build.json")) { if (Test-Path $item) { Get-Content $item } }
           if ($app.ExitCode -ne 0) { throw 'Installed updater check failed' }
-          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.19.0') { throw 'Incorrect installed version' }
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.20.0') { throw 'Incorrect installed version' }
           if ((Get-Content -LiteralPath $marker -Raw) -ne 'sample session' -or (Get-FileHash "$root\ai\pythonw.exe").Hash -ne $before) { throw 'Session or runtime changed' }
           $port = Get-Content "$PWD\bound.txt" -Raw
           for ($i=0; $i -lt 20; $i++) {
-            try { $page = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 2; if ($page.Content -match 'ARC 0\.19\.0') { break } } catch {}
+            try { $page = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 2; if ($page.Content -match 'ARC 0\.20\.0') { break } } catch {}
             Start-Sleep -Seconds 1
           }
-          if (!$page -or $page.Content -notmatch 'ARC 0\.19\.0') { throw 'Relaunched app unavailable' }
-          & "$root\ai\python.exe" -B -X utf8 -c "import studio; u=studio.UPDATER; u._check(); print(u.status()); assert u.current=='0.19.0' and u.status()['state']=='current'"
+          if (!$page -or $page.Content -notmatch 'ARC 0\.20\.0') { throw 'Relaunched app unavailable' }
+          & "$root\ai\python.exe" -B -X utf8 -c "import studio; u=studio.UPDATER; u._check(); print(u.status()); assert u.current=='0.20.0' and u.status()['state']=='current'"
           if ($LASTEXITCODE) { throw 'Unexpected repeat offer' }
-          Write-Host 'PASS Windows signed upgrade, signed 0.18.0 to 0.19.0, app restart, same port, session, runtime and no repeat offer'
+          Write-Host 'PASS Windows signed upgrade, signed 0.19.0 to 0.20.0, app restart, same port, session, runtime and no repeat offer'
   launcher:
     needs: sign
     runs-on: windows-latest
@@ -1546,8 +1813,8 @@ jobs:
           $ErrorActionPreference='Stop'
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
-          $setup="$pwd\out\ARC-0.19.0-Setup.exe"
-          $delta="$pwd\out\ARC-0.19.0-Update.exe"
+          $setup="$pwd\out\ARC-0.20.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.20.0-Update.exe"
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
@@ -1561,7 +1828,7 @@ jobs:
           function Confirm-Launch(){
             $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
             $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-            if ($page.Content -notmatch 'ARC 0\.19\.0'){ throw 'Studio endpoint missing' }
+            if ($page.Content -notmatch 'ARC 0\.20\.0'){ throw 'Studio endpoint missing' }
             Write-Host "Verified desktop server on port $port"
           }
           function Stop-TestSession(){
@@ -1576,7 +1843,7 @@ jobs:
           $launcher="$root\ARC Launcher.exe"
           Copy-Item .\earlier-launcher.exe $launcher
           Copy-Item .\latest.json "$root\ai\candidate.json"
-          Copy-Item .\ARC-0.19.0-Update.exe "$root\ai\candidate.exe"
+          Copy-Item .\ARC-0.20.0-Update.exe "$root\ai\candidate.exe"
           New-Item -ItemType Directory -Path "$root\.arc-desktop" -Force|Out-Null
           $files=foreach ($rel in @('ARC Launcher.exe','ARC.exe','ARC-build.json','ARC.html','ai/pythonw.exe','ai/updates.py','@channel')){
             $f=if($rel -eq '@channel'){"$state\Updates\update-channel.json"}else{"$root\$rel"}
@@ -1585,9 +1852,9 @@ jobs:
           $files | Set-Content "$root\.arc-desktop\index" -Encoding utf8NoBOM
           $before=(Get-FileHash $launcher).Hash
           Invoke-App $launcher '/S'
-          Wait-For {Select-String -Path $log -Pattern 'Studio ready 0.19.0' -Quiet}
+          Wait-For {Select-String -Path $log -Pattern 'Studio ready 0.20.0' -Quiet}
           Confirm-Launch
-          Assert-Ready '0.19.0'
+          Assert-Ready '0.20.0'
           if((Get-FileHash $launcher).Hash -eq $before){throw 'Launcher did not replace itself'}
           if(!(Select-String 'Feed available' $log -Quiet)){throw 'Update was not discovered'}
           Invoke-App $launcher '/S /verify'
@@ -1612,19 +1879,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED: ${{ needs.sign.outputs.digest }}
-          TAG: v0.19.0
+          TAG: v0.20.0
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
           test "$(gh api "repos/$repo/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
-          test "$(gh release view -R "$repo" --json tagName -q .tagName)" = v0.18.0
+          test "$(gh release view -R "$repo" --json tagName -q .tagName)" = v0.19.0
           echo "$EXPECTED  SHA256SUMS" | sha256sum -c -
           sha256sum -c SHA256SUMS
-          gh release create "$TAG" -R "$repo" --draft --target "$GITHUB_SHA" --title 'ARC 0.19.0 — Local Foley' --notes 'New installations use ARC-0.19.0-Setup.exe. ARC 0.18.0 updates on launch. Existing 0.17.6 installations can use Update & Restart. Local synthesis now creates surface-specific footfalls, door knocks, taps, and falling keys and coins. Try three heavy boot footsteps on wet gravel or two soft taps on glass then one loud knock on wood. These sounds require no account, credits or model downloads. Saved layers keep their previous sound. Fix first launch when Windows grants the preferred local port. Close ARC and your DAW before maintenance. The optional Local AI model uses an additional 1.20 GB. The update manifest is signed. Windows executable files are not Authenticode signed.' ARC-0.19.0-Setup.exe ARC-0.19.0-Update.exe latest.json SHA256SUMS
+          gh release create "$TAG" -R "$repo" --draft --target "$GITHUB_SHA" --title 'ARC 0.20.0 — Create and Lab' --notes 'Close ARC and your DAW before updating. ARC 0.19.0 updates on launch. New installations use ARC-0.20.0-Setup.exe. Users on 0.17.6 can use Update & Restart. Describe a sound in Create, generate, listen and export a WAV. ARC selects and combines local sound sources automatically. Switch to Lab for manual layers, timing, effects and acoustics. New water sounds include drops on different surfaces, splashes, plops, pours and streams. Try “An eight second loop of a gentle stream” or “Water pouring from a bottle into a glass”. These sounds need no credits, account or extra model. Some other descriptions require optional Local AI setup. The optional Local AI model uses an additional 1.20 GB. The update manifest is signed. Windows executable files are not Authenticode signed.' ARC-0.20.0-Setup.exe ARC-0.20.0-Update.exe latest.json SHA256SUMS
           mkdir staged
           gh release download "$TAG" -R "$repo" --dir staged
           (cd staged && echo "$EXPECTED  SHA256SUMS" | sha256sum -c - && sha256sum -c SHA256SUMS)
-          test "$(gh release view -R "$repo" --json tagName -q .tagName)" = v0.18.0
+          test "$(gh release view -R "$repo" --json tagName -q .tagName)" = v0.19.0
           gh release edit "$TAG" -R "$repo" --draft=false --prerelease=false --latest
           unset GH_TOKEN
           for i in {1..20}; do
@@ -1634,7 +1901,7 @@ jobs:
           cmp latest.json live.json
           mkdir -p live
           cd live
-          for file in ARC-0.19.0-Setup.exe ARC-0.19.0-Update.exe latest.json SHA256SUMS; do
+          for file in ARC-0.20.0-Setup.exe ARC-0.20.0-Update.exe latest.json SHA256SUMS; do
             curl -fsSL --retry 4 "https://github.com/$repo/releases/download/$TAG/$file" -o "$file"
           done
           echo "$EXPECTED  SHA256SUMS" | sha256sum -c -
@@ -1650,9 +1917,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.18.0/ARC-0.18.0-Setup.exe'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.19.0/ARC-0.19.0-Setup.exe'
           curl.exe -fsSL --retry 3 -o baseline.exe $uri
-          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '5D745EA3C4B3478D695F120E603A3CF26202F8421FBBFA0E2CF3E96724BC82CA') { throw 'Baseline failed verification' }
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '37CB12317D2FD062DD924DF1AFC49E06D0D56DA59D0A1D4FF87C15F03D33B7D6') { throw 'Baseline failed verification' }
           $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           function Run-Setup ($exe, $arguments) {
@@ -1665,7 +1932,7 @@ jobs:
 
 
           Run-Setup 'baseline.exe' '/S'
-          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.18.0') { throw 'Baseline mismatch' }
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.19.0') { throw 'Baseline mismatch' }
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:LOCALAPPDATA 'Programs\Oddwave Audio\ARC'
           $state = Join-Path $env:LOCALAPPDATA 'Oddwave Audio\ARC\Updates'
@@ -1679,11 +1946,11 @@ jobs:
           sys.stdout=sys.stderr=open(folder/'test-result.txt','w',encoding='utf8',buffering=1)
           import studio,updates
           u=studio.UPDATER
-          assert u.current=='0.18.0',u.current
+          assert u.current=='0.19.0',u.current
           feed=updates.config(u.settings)['feed']
           assert feed=='https://github.com/jlc12three-ship-it/ARC-Downloads/releases/latest/download/latest.json'
           if os.environ['ARC_TEST_SOURCE']=='draft':
-              files={feed:folder/'latest.json','https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.19.0/ARC-0.19.0-Update.exe':folder/'ARC-0.19.0-Update.exe'}
+              files={feed:folder/'latest.json','https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.20.0/ARC-0.20.0-Update.exe':folder/'ARC-0.20.0-Update.exe'}
               u.transport=lambda url:files[url].open('rb')
           server=studio.desktop_server()
           print('Desktop port:',server.server_port,'Live or draft:',os.environ['ARC_TEST_SOURCE'])
@@ -1709,7 +1976,7 @@ jobs:
           with server:
               thread=threading.Thread(target=server.serve_forever,daemon=True)
               thread.start()
-              assert wait('check','checking','available')['version']=='0.19.0'
+              assert wait('check','checking','available')['version']=='0.20.0'
               wait('download','downloading','ready')
               assert updates.verified_setup(u.path(u.manifest),u.manifest)
               wait('install','pending','installing')
@@ -1728,17 +1995,17 @@ jobs:
           }
           foreach ($item in @($log,"$state\helper-error.txt","$state\install-error.txt","$root\ARC-build.json")) { if (Test-Path $item) { Get-Content $item } }
           if ($app.ExitCode -ne 0) { throw 'Installed updater check failed' }
-          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.19.0') { throw 'Incorrect installed version' }
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.20.0') { throw 'Incorrect installed version' }
           if ((Get-Content -LiteralPath $marker -Raw) -ne 'sample session' -or (Get-FileHash "$root\ai\pythonw.exe").Hash -ne $before) { throw 'Session or runtime changed' }
           $port = Get-Content "$PWD\bound.txt" -Raw
           for ($i=0; $i -lt 20; $i++) {
-            try { $page = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 2; if ($page.Content -match 'ARC 0\.19\.0') { break } } catch {}
+            try { $page = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 2; if ($page.Content -match 'ARC 0\.20\.0') { break } } catch {}
             Start-Sleep -Seconds 1
           }
-          if (!$page -or $page.Content -notmatch 'ARC 0\.19\.0') { throw 'Relaunched app unavailable' }
-          & "$root\ai\python.exe" -B -X utf8 -c "import studio; u=studio.UPDATER; u._check(); print(u.status()); assert u.current=='0.19.0' and u.status()['state']=='current'"
+          if (!$page -or $page.Content -notmatch 'ARC 0\.20\.0') { throw 'Relaunched app unavailable' }
+          & "$root\ai\python.exe" -B -X utf8 -c "import studio; u=studio.UPDATER; u._check(); print(u.status()); assert u.current=='0.20.0' and u.status()['state']=='current'"
           if ($LASTEXITCODE) { throw 'Unexpected repeat offer' }
-          Write-Host 'PASS Windows signed upgrade, signed 0.18.0 to 0.19.0, app restart, same port, session, runtime and no repeat offer'
+          Write-Host 'PASS Windows signed upgrade, signed 0.19.0 to 0.20.0, app restart, same port, session, runtime and no repeat offer'
   live-launcher:
     needs: publish
     runs-on: windows-latest
@@ -1746,13 +2013,13 @@ jobs:
     env:
       ARC_TEST_SOURCE: live
     steps:
-      - name: Update from a real 0.18.0 shortcut using the live feed
+      - name: Update from a real 0.19.0 shortcut using the live feed
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.18.0/ARC-0.18.0-Setup.exe'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.19.0/ARC-0.19.0-Setup.exe'
           curl.exe -fsSL --retry 3 -o baseline.exe $uri
-          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '5D745EA3C4B3478D695F120E603A3CF26202F8421FBBFA0E2CF3E96724BC82CA') { throw 'Baseline failed verification' }
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '37CB12317D2FD062DD924DF1AFC49E06D0D56DA59D0A1D4FF87C15F03D33B7D6') { throw 'Baseline failed verification' }
           $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           function Run-Setup ($exe, $arguments) {
@@ -1765,12 +2032,12 @@ jobs:
 
 
           Run-Setup 'baseline.exe' '/S'
-          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.18.0') { throw 'Baseline mismatch' }
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.19.0') { throw 'Baseline mismatch' }
           $ErrorActionPreference='Stop'
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
-          $setup="$pwd\out\ARC-0.19.0-Setup.exe"
-          $delta="$pwd\out\ARC-0.19.0-Update.exe"
+          $setup="$pwd\out\ARC-0.20.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.20.0-Update.exe"
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
@@ -1784,7 +2051,7 @@ jobs:
           function Confirm-Launch(){
             $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
             $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-            if ($page.Content -notmatch 'ARC 0\.19\.0'){ throw 'Studio endpoint missing' }
+            if ($page.Content -notmatch 'ARC 0\.20\.0'){ throw 'Studio endpoint missing' }
             Write-Host "Verified desktop server on port $port"
           }
           function Stop-TestSession(){
@@ -1799,12 +2066,12 @@ jobs:
           $launcher="$root\ARC Launcher.exe"
           $before=(Get-FileHash $launcher).Hash
           Invoke-App $launcher '/S'
-          Wait-For {Select-String -Path $log -Pattern 'Studio ready 0.19.0' -Quiet}
+          Wait-For {Select-String -Path $log -Pattern 'Studio ready 0.20.0' -Quiet}
           Confirm-Launch
-          Assert-Ready '0.19.0'
+          Assert-Ready '0.20.0'
           if((Get-FileHash $launcher).Hash -eq $before){throw 'Launcher did not replace itself'}
           if(!(Select-String 'Feed available' $log -Quiet)){throw 'Update was not discovered'}
           Invoke-App $launcher '/S /verify'
           Get-Content $log -Tail 18
-          Write-Host 'PASS live 0.18.0 auto-detect, verified delta, replace locked launcher after exit, restart and installed version'
+          Write-Host 'PASS live 0.19.0 auto-detect, verified delta, replace locked launcher after exit, restart and installed version'
 
