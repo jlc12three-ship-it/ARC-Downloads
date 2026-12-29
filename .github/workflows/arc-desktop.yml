@@ -287,18 +287,34 @@ jobs:
            }
            static string PortFile=Path.Combine(State,@"Updates\desktop-port.txt");
            static bool Online(string version){
-              int port;if(!Int32.TryParse(Read(PortFile),out port)||port<1024||port>65535)return false;
               try{
+                 int port;if(!Int32.TryParse(Read(PortFile),out port)||port<1024||port>65535)return false;
                  var r=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("http://127.0.0.1:"+port+"/");r.Proxy=null;r.AllowAutoRedirect=false;r.Timeout=1500;r.ReadWriteTimeout=1800;
                  using(var res=r.GetResponse())using(var sr=new StreamReader(res.GetResponseStream()))return sr.ReadToEnd().Contains("ARC "+version);
               }catch{return false;}
            }
+           [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+           [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+           [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h,int n);
+           static void Reopen(){
+              foreach(var name in new[]{"msedge","chrome"})foreach(var app in Process.GetProcessesByName(name))using(app){
+                 try{if(app.MainWindowHandle!=IntPtr.Zero&&Regex.IsMatch(app.MainWindowTitle,@"^ARC(\s|$)")){
+                     if(IsIconic(app.MainWindowHandle))ShowWindowAsync(app.MainWindowHandle,9);
+                     if(SetForegroundWindow(app.MainWindowHandle)){Log("Focused studio window");return;}
+                 }}catch(InvalidOperationException){}
+              }
+              int port;Ensure(Int32.TryParse(Read(PortFile),out port),"ARC is closing. Try again shortly.");
+              using(var signal=EventWaitHandle.OpenExisting(@"Local\Oddworks.ARC.Open."+port)){
+                 Ensure(signal.Set(),"ARC could not reopen the window.");
+              }
+              Log("Requested new window on retained port");
+           }
            static void Launch(){
               string v=Installed();bool existing=Active();
-              if(existing&&Online(v)){Log("Existing ARC instance available");return;}
+              if(existing&&Online(v)){Reopen();return;}
               Ensure(!existing,"ARC is still running. Return to its window or close it first.");
               Start(R("ARC.exe"),"",Root);
-              for(int n=0;n<60;n++){Thread.Sleep(350);if(Active()&&Online(v)){File.Delete(M("trial"));Log("Studio ready "+v);return;}}
+              for(int n=0;n<60;n++){Thread.Sleep(350);if(Online(v)&&Active()){File.Delete(M("trial"));Log("Studio ready "+v);return;}}
               Log("Startup health check failed "+v);
               if(File.Exists(M("trial"))&&!Active()&&File.Exists(M(@"previous\journal"))){CopyHelper("/rollback /resume");return;}
               throw new Exception("ARC did not respond. Open Diagnostics to repair or restore the previous build.");
@@ -338,7 +354,7 @@ jobs:
                    if(!IsSetup&&Has("/verify")){Check(false);return 0;}
                    if(!IsSetup&&Has("/checkonly")){Check(false);Log("Feed "+Lookup(false,""));return 0;}
                    if(!IsSetup&&File.Exists(M(@"pending\journal"))){CopyHelper("/resume");return 0;}
-                   Application.Run(new Shell());
+                   Application.Run(new Shell());return Environment.ExitCode;
                  }finally{guard.ReleaseMutex();}
                }
                return 0;
@@ -483,7 +499,7 @@ jobs:
                }
                title.Text="Opening ARC";ProgressTo("Starting the local audio engine.",85);
                await Task.Run(()=>Launch());close=true;
-             }catch(Exception ex){title.Text=done?"ARC is installed":"ARC needs attention";detail.Text=ex.Message;Log(ex.GetType().Name+" "+ex.Message);}
+             }catch(Exception ex){title.Text=done?"ARC is installed":"ARC needs attention";detail.Text=ex.Message;Log(ex.GetType().Name+" "+ex.Message);if(Quiet){Environment.ExitCode=1;close=true;}}
              finally{LockUI(false);if(close)Close();}
            }
           }
@@ -506,6 +522,38 @@ jobs:
           }
           New-Item -Type Directory out | Out-Null
           Compile 'ARC Launcher.exe' @()
+          @'
+          # Windows session activation. Keep the local studio URL in memory only.
+          import ctypes as ct, os, subprocess, threading, pathlib, contextlib
+          from ctypes import wintypes as wt
+          def observe(service, session):
+              if os.name!='nt':return
+              kernel=ct.WinDLL('kernel32',use_last_error=True)
+              create=kernel.CreateEventW
+              create.argtypes=[ct.c_void_p,wt.BOOL,wt.BOOL,wt.LPCWSTR]
+              create.restype=wt.HANDLE
+              wait=kernel.WaitForSingleObject
+              wait.argtypes=[wt.HANDLE,wt.DWORD]
+              wait.restype=wt.DWORD
+              close=kernel.CloseHandle
+              close.argtypes=[wt.HANDLE]
+              event=create(None,False,False,'Local\\Oddworks.ARC.Open.'+str(service.server_port))
+              if not event:return
+              uri='http://'+service.host+'/#arc='+session
+              def listen():
+                  try:
+                      while wait(event,0xffffffff)==0:
+                          with contextlib.suppress(OSError):
+                              for env,path in [('ProgramFiles(x86)','Microsoft/Edge/Application/msedge.exe'),('ProgramFiles','Microsoft/Edge/Application/msedge.exe'),('ProgramFiles','Google/Chrome/Application/chrome.exe'),('LOCALAPPDATA','Google/Chrome/Application/chrome.exe')]:
+                                  app=pathlib.Path(os.environ.get(env,'C:/Program Files'))/path
+                                  if app.is_file():
+                                      subprocess.Popen([str(app),'--window-size=1440,900','--app='+uri],creationflags=subprocess.CREATE_NO_WINDOW)
+                                      break
+                              else:os.startfile(uri)
+                  finally:close(event)
+              threading.Thread(target=listen,daemon=True).start()
+          
+          '@ | Set-Content -Encoding utf8NoBOM arc_window.py
           $pack=@'
           from pathlib import Path
           import hashlib,sys,zipfile,os,json
@@ -523,6 +571,19 @@ jobs:
               dst=Path(key.replace('/','-'))
               dst.write_bytes(data.replace(b'0.17.6',b'0.18.0'))
               files[key]=dst
+          import ast
+          module=files['ai/studio.py'].read_text(encoding='utf-8-sig')
+          tree=ast.parse(module)
+          entry=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='start')
+          binding=next(n for n in ast.walk(entry) if isinstance(n,ast.Assign) and isinstance(n.value,ast.Call) and isinstance(n.value.func,ast.Name) and n.value.func.id=='desktop_server')
+          assert len(binding.targets)==1 and isinstance(binding.targets[0],ast.Name)
+          lines=module.splitlines(keepends=True)
+          lines.insert(binding.end_lineno,' '*binding.col_offset+'import arc_window; arc_window.observe('+binding.targets[0].id+', TOKEN)\n')
+          module=''.join(lines)
+          compile(module,'studio.py','exec')
+          Path('studio.py').write_text(module,encoding='utf8')
+          files['ai/studio.py']=Path('studio.py')
+          files['ai/arc_window.py']=Path('arc_window.py')
           guide=Path('UPDATE-CHANNEL.txt')
           guide.write_text("""ARC Desktop    /    Oddworks
           
@@ -599,7 +660,7 @@ jobs:
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
-            if (!$p.WaitForExit(90000)){throw "Timed out: $exe"}
+            if (!$p.WaitForExit(90000)){if(Test-Path $log){Get-Content $log -Tail 22};throw "Timed out: $exe $opts"}
             if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
           }
           function Assert-Ready([string]$version){
@@ -703,7 +764,7 @@ jobs:
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
-            if (!$p.WaitForExit(90000)){throw "Timed out: $exe"}
+            if (!$p.WaitForExit(90000)){if(Test-Path $log){Get-Content $log -Tail 22};throw "Timed out: $exe $opts"}
             if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
           }
           function Assert-Ready([string]$version){
@@ -807,7 +868,7 @@ jobs:
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
-            if (!$p.WaitForExit(90000)){throw "Timed out: $exe"}
+            if (!$p.WaitForExit(90000)){if(Test-Path $log){Get-Content $log -Tail 22};throw "Timed out: $exe $opts"}
             if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
           }
           function Assert-Ready([string]$version){
@@ -917,7 +978,7 @@ jobs:
           New-Item -Type Directory -Path "$state\Models\small-sfx-v1" -Force | Out-Null
           Set-Content "$state\Models\small-sfx-v1\placeholder.txt" 'do not remove' -NoNewline
           Set-Content "$state\Updates\desktop-port.txt" '53002' -NoNewline
-          $p=Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -PassThru
+          $p=Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList "/S _?=$root" -PassThru
           if (!$p.WaitForExit(90000)){ throw 'Old uninstaller timed out' }
           for($n=0;$n -lt 60;$n++){if(!(Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC')){break};Start-Sleep 1}
           Start-Sleep 2
@@ -954,6 +1015,7 @@ jobs:
             for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
             if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
           }
+          if(Test-Path $reg){throw 'Legacy uninstaller did not exit cleanly. Stop before installation.'}
           $oldFolder=$root
           Invoke-App $setup '/S /LOCALAI=0'
           $root=(Get-ItemProperty $reg).InstallLocation
