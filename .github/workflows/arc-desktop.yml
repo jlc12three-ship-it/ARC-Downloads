@@ -871,6 +871,17 @@ jobs:
           Confirm-Launch
           Get-Content $log -Tail 8
           Write-Host 'PASS graphical setup, destination browser control, shortcut controls, Launch ARC and studio readiness'
+          Start-Sleep 5
+          $windows=Get-Process -Name msedge -ErrorAction SilentlyContinue|Where-Object {$_.MainWindowHandle -ne 0}
+          if(!$windows){throw 'No studio window to close'}
+          foreach($window in $windows){$null=$window.CloseMainWindow()}
+          Wait-For { !(Get-Process -Name msedge -ErrorAction SilentlyContinue|Where-Object {$_.MainWindowHandle -ne 0}) }
+          $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+          Invoke-App "$root\ARC Launcher.exe" '/S'
+          Wait-For { (Get-Process -Name msedge -ErrorAction SilentlyContinue|Where-Object {$_.MainWindowHandle -ne 0}).Count -ge 1 }
+          if((Get-Content "$state\Updates\desktop-port.txt" -Raw) -ne $port){throw 'Reopened at a different origin'}
+          Confirm-Launch
+          Write-Host 'PASS real window close and immediate reopen on retained port'
   legacy:
     needs: build
     runs-on: windows-latest
