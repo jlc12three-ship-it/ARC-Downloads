@@ -31,9 +31,9 @@ jobs:
           mkdir "$RUNNER_TEMP/arc-release"
           cd "$RUNNER_TEMP/arc-release"
           for file in setup.zst update.zst; do
-            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/.github/release-assets/$TAG/$file?ref=$GITHUB_SHA" > "$file"
+            gh api --jq '.content' "repos/$GITHUB_REPOSITORY/contents/.github/release-assets/$TAG/$file?ref=$GITHUB_SHA" | base64 -d > "$file"
           done
-          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/update-channel.json?ref=$GITHUB_SHA" > update-channel.json
+          gh api --jq '.content' "repos/$GITHUB_REPOSITORY/contents/update-channel.json?ref=$GITHUB_SHA" | base64 -d > update-channel.json
           curl --fail --location --retry 3 -sS "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.17.3/ARC-0.17.3-Setup.exe" -o previous.exe
           echo '96d0499c6118ef40b80818d7b15bb2bdc061250922dad18d64f6f7468476218f  previous.exe' | sha256sum -c -
           echo '4306b806980ace52e828971d16b6a552e2233e89b582b481b8a49f16b4aa2f14  update-channel.json' | sha256sum -c -
