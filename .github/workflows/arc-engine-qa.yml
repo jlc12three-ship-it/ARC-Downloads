@@ -1,97 +1,150 @@
-name: ARC installed engine checks
+name: ARC recovery repeatability
 on:
   push:
     branches: ['qa/arc-019-acoustics']
     paths: ['.github/workflows/arc-engine-qa.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
-  audit:
+  recovery:
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1,2,3]
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
-      - name: Install verified 0.18 and check runtime
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arc-windows
+          path: out
+          run-id: 52522065351
+          github-token: ${{ github.token }}
+      - name: Windows upgrade checks
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          curl.exe -fsSL --retry 3 "https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.18.0/ARC-0.18.0-Setup.exe" -o baseline.exe
-          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '5D745EA3C4B3478D695F120E603A3CF26202F8421FBBFA0E2CF3E96724BC82CA') { throw 'Baseline mismatch' }
-          $p = Start-Process -FilePath "$pwd\baseline.exe" -ArgumentList '/S' -PassThru
-          if (!$p.WaitForExit(75000) -or $p.ExitCode) { throw 'Install failed' }
-          $root=(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC').InstallLocation
-          Copy-Item "$root\ARC.html" .
-          @'
-          const fs=require('fs'),html=fs.readFileSync('ARC.html','utf8'),scripts=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].map(m=>m[2]);
-          
-          const {spawn}=require('child_process'),path=require("path"),{pathToFileURL}=require("url");
-          const wait=n=>new Promise(r=>setTimeout(r,n));
-          async function browser(html,check){
-           const file=path.resolve("test.html");fs.writeFileSync(file,html);
-           const profile=path.resolve("chrome_tmp_"+Date.now());
-           const app=spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
-           let ws;
-           try{
-             const f=path.join(profile,'DevToolsActivePort');for(let i=0;i<100&&!fs.existsSync(f);i++)await wait(100);
-             const port=fs.readFileSync(f,'utf8').split('\n')[0].trim();
-             let pages=await (await fetch('http://127.0.0.1:'+port+'/json')).json();
-             ws=new WebSocket(pages.find(x=>x.type==='page').webSocketDebuggerUrl);
-             await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=rej});
-             const ids=new Map();let id=0;
-             ws.onmessage=e=>{const msg=JSON.parse(e.data);if(ids.has(msg.id)){ids.get(msg.id)(msg);ids.delete(msg.id)}else if(msg.method==='Runtime.exceptionThrown')console.log('BROWSER ERROR',msg.params.exceptionDetails.exception?.description?.slice(0,400))};
-             const cmd=(method,params={})=>new Promise((r,j)=>{ids.set(++id,m=>m.error?j(Error(m.error.message)):r(m.result));ws.send(JSON.stringify({id,method,params}))});
-             const ev=async expression=>{const m=await cmd("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});if(m.exceptionDetails)throw Error(m.exceptionDetails.exception?.description?.slice(0,500)||m.exceptionDetails.text);return m.result.value};
-             await cmd('Runtime.enable');await cmd('Page.navigate',{url:pathToFileURL(file).href});await wait(1400);
-             await check(ev);
-             await cmd('Browser.close').catch(()=>{});
-           }finally{ws?.close();app.kill();}
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Setup.exe'
+          curl.exe -fsSL --retry 3 -o baseline.exe $uri
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '722001229e9be12a1968b4779180859a7ba810e82d9ddba284ac126623fa9eff') { throw 'Baseline failed verification' }
+          $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          function Run-Setup ($exe, $arguments) {
+              $p = Start-Process -FilePath "$pwd\$exe" -ArgumentList $arguments -PassThru
+              if (!$p.WaitForExit(75000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; throw "Setup did not exit" }
+              Write-Host "$exe exit $($p.ExitCode)"
+              if ($p.ExitCode) { throw 'Setup failed' }
           }
-          
-          function instrument(h){
-           return h.replace(/(function\s+generate\(\s*prompt,\s*kind,\s*duration,\s*seed,\s*options\s*=\s*\{\}\s*\)\s*\{)/g,'$1 globalThis._g=generate;globalThis._api={Intent,Cues,Recipes,Synth,Foley,Materials,ArcMeaning,AudioTools};')
-           .replace(/(function\s+buildDesign\(\s*\)\s*\{)/g,'$1 globalThis._bd=buildDesign;globalThis._ui={Interpretation,Direction,currentSettings};')
-           .replace(/(function\s+core\(\s*layer,\s*durationSeconds[^)]*\)\s*\{)/g,'$1 globalThis._context0=layer;')
-           .replace(/(function\s+effects\(\s*c,\s*layer\s*\)\s*\{)/g,'$1 globalThis._context=c;');
+          python -c "from pathlib import Path; f=Path('baseline.exe').read_bytes(); Path('foundation.exe').write_bytes(f.split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_BEGIN',1)[1].split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_END',1)[0])"
+          if ($LASTEXITCODE -or (Get-FileHash foundation.exe).Hash -ne '2ec4f3be7e4e19bb626ece437517f13a868f3f90d44d7c06b94ccb90dd136634') { throw 'Unexpected foundation' }
+          Run-Setup 'foundation.exe' '/S /LOCALAI=0'
+          Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
+          $ErrorActionPreference='Stop'
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
+          $setup="$pwd\out\ARC-0.19.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.19.0-Update.exe"
+          $log="$state\Logs\Desktop.log"
+          function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
+            $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
+            if (!$p.WaitForExit(90000)){if(Test-Path $log){Get-Content $log -Tail 22};throw "Timed out: $exe $opts"}
+            if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
           }
-          const subj=["a key falling on tile","four knocks on solid oak","two soft taps on glass then one loud knock on wood","a pebble drops into a deep pond","a handful of coins spill on a concrete floor","a slow walk across crunchy snow","quiet rain on a tin roof","wooden door closing gently","heavy steel footsteps","fire crackling","a laser beam","three heavy boot footsteps on wet gravel","boots crunch through dry leaves","knock twice on a hollow wooden door","three taps on glass","one firm knock on a metal door","two fast knocks, a short pause, then three slower taps on the same door","three footsteps on floorboards then two knocks on the door","a single footstep on concrete","slow footsteps on a wooden floor","a sequence of three sharp taps on a ceramic mug","soft rain on a window, no thunder"];
-          const patch=JSON.parse(require('zlib').inflateRawSync(Buffer.from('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','base64')));
-          let updated=html;
-          for(const [find,insert,count] of patch){
-           const n=updated.split(find).length-1;
-           console.log('MATCH',find.slice(0,19),n,count);
-           if(n!==count)throw Error('Unrecognised baseline');
-           updated=updated.replaceAll(find,()=>insert)
+          function Assert-Ready([string]$version){
+            if ((Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne $version) {throw 'Installation marker mismatch'}
+            if ((Get-ItemProperty $reg).DisplayVersion -ne $version) {throw 'Windows uninstall entry mismatch'}
           }
-          function uiAttach(h){return instrument(h).replace(/(function\s+outlinePlan\(\s*\)\s*\{)/g,'$1 globalThis._ui={Interpretation,Direction,currentSettings,validate,outlinePlan,sceneSynth};')}
-          async function studio(t){
-           const snooze=n=>new Promise(r=>setTimeout(r,n));
-           const errors=[];let reports=[];
-           window.addEventListener("error",e=>errors.push(e.message));
-           window.addEventListener("unhandledrejection",e=>errors.push(e.reason?.message));
-           let q=document.querySelector("#prompt"),s=document.querySelector("#seconds");
-           s.value="5";s.dispatchEvent(new Event('input',{bubbles:true}));
-           q.value=t;q.dispatchEvent(new Event('input',{bubbles:true}));
-           await snooze(350);
-           const button=Array.from(document.querySelectorAll('#create button')).find(x=>x.textContent.includes('Synthesise'));
-           const start=document.querySelector('#plan').innerText,disabled=button.disabled;
-           button.click();
-           await snooze(2000);
-           const tracks=document.querySelector('#tracks').innerText.slice(0,420),status=document.querySelector('#status').textContent;
-           let saved=[];
-           for(const k of Object.keys(localStorage)){
-            try{const v=JSON.parse(localStorage.getItem(k));const project=v.project||v;if(project.layers)saved=project.layers.map(l=>l.name)}catch{}
-           }
-           const remote=performance.getEntriesByType('resource').filter(e=>/^https?:/.test(e.name));
-           return {start,disabled,tracks,status,saved,errors,remote:remote.length}
+          function Confirm-Launch(){
+            $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+            $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
+            if ($page.Content -notmatch 'ARC 0\.19\.0'){ throw 'Studio endpoint missing' }
+            Write-Host "Verified desktop server on port $port"
           }
-          (async()=>{
-           for(const t of ['three footsteps on floorboards then two knocks on the door','a slow walk across crunchy snow','a handful of coins spill on a concrete floor','two soft taps on glass then one loud knock on wood']){
-            await browser(updated,async ev=>{
-              const r=await ev('('+studio.toString()+')('+JSON.stringify(t)+')');
-              console.log("BUTTON",t,JSON.stringify(r));
-              if(r.errors.length||r.disabled||!r.tracks||r.remote)process.exitCode=1
-            })
-           }
-          })().catch(e=>{console.error(e.message);process.exitCode=1})
-          '@ | Set-Content -Encoding utf8NoBOM checks.cjs
-          node checks.cjs
-          if ($LASTEXITCODE) { throw 'Engine check failed' }
+          function Stop-TestSession(){
+            # Disposable runner only. Do not terminate browsers belonging to other workloads.
+            Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | ForEach-Object { $engine=Get-Process -Id $_.ProcessId; Stop-Process -Id $_.ProcessId -Force; if(!$engine.WaitForExit(15000)){throw 'Test engine did not close'} }
+            Start-Sleep -Seconds 2
+          }
+          function Wait-For([scriptblock]$test){
+            for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
+            if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
+          }
+          curl.exe -fsSL --retry 3 -o test-feed.json "https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/latest.json"
+          curl.exe -fsSL --retry 3 -o current.exe "https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Update.exe"
+          if ($LASTEXITCODE -or (Get-FileHash current.exe).Hash -ne '240aea7dd37389bdb30ae96c19b497bac043f4ce02ec453a581d1a82d735e40c'){throw 'Bad pinned update'}
+          $test=@'
+          import io,json,studio,updates,sys,os,pathlib
+          u=studio.UPDATER
+          feed=updates.config(u.settings)['feed']
+          raw=pathlib.Path('test-feed.json').read_bytes()
+          doc=json.loads(raw)
+          m=updates.verify(doc,updates.config(u.settings))
+          assert m['version']==sys.argv[1]
+          payload=pathlib.Path(sys.argv[2]).read_bytes()
+          u.current='0.17.5'
+          def down(url):raise OSError('server unavailable')
+          u.transport=down;u._check(); assert u.status()['state']=='error'
+          u.transport=lambda url:io.BytesIO(raw)
+          u._check();assert u.status()['state']=='available'
+          def drop(url):
+              if url==feed:return io.BytesIO(raw)
+              class Partial(io.BytesIO):
+                  def read(self,*args):
+                      if self.tell()>0: raise OSError('interrupted')
+                      return super().read(*args)[:1024]
+              return Partial(payload)
+          for get in [drop, lambda url:io.BytesIO(raw if url==feed else b'X'+payload[1:])]:
+              u.transport=get;u._check();u._download(u.manifest)
+              print('fault outcome',u.status()['state'])
+              assert u.status()['state']!='ready' and not u.path(m).exists()
+          doc['release']['notes']='altered'
+          u.transport=lambda url:io.BytesIO(json.dumps(doc).encode())
+          u._check();assert u.status()['state']=='error'
+          u.transport=lambda url:io.BytesIO(raw if url==feed else payload)
+          u._check();u._download(u.manifest)
+          assert u.status()['state']=='ready' and updates.verified_setup(u.path(m),m)
+          print('PASS outage, interruption, same-size corruption, signature rejection and verified retry',u.path(m).name)
+          u.path(m).unlink()
+          '@
+          $test | & "$root\ai\python.exe" -B -X utf8 - 0.17.6 "current.exe"
+          if($LASTEXITCODE){throw 'Transport fault check failed'}
+          if((Get-FileHash $delta).Hash -ne '51EFECAC24B5F66A7E55556C5D4FE6D9A4EFB4B3463E77142DE3A4BDDC61065D'){ throw 'Wrong candidate' }
+          $launch="$root\ARC Launcher.exe"
+          Set-Content "$root\saved.arc.json" 'keep' -NoNewline
+          $runtime=Get-Item "$root\ai\pythonw.exe"
+          $stamp=$runtime.LastWriteTimeUtc
+          $old=(Get-FileHash "$root\ARC.html").Hash
+          $stream=[IO.File]::Open("$root\ai\updates.py",'Open','Read','Read')
+          try { Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0' 1 } finally { $stream.Close() }
+          if ((Get-FileHash "$root\ARC.html").Hash -ne $old -or (Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne '0.17.6'){throw 'Failed delta left mixed files'}
+          Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
+          Assert-Ready '0.19.0'
+          Invoke-App $launch '/S /verify'
+          if ((Get-Item "$root\ai\pythonw.exe").LastWriteTimeUtc -ne $stamp){throw 'Runtime unexpectedly rewritten'}
+          Invoke-App $launch '/S /rollback'
+          Wait-For { (Select-String 'Recovered 0.17.6' $log).Count -ge 2 }
+          if ((Get-FileHash "$root\ARC.html").Hash -ne $old){ throw 'Rollback did not restore application' }
+          Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
+          Assert-Ready '0.19.0'
+          try {
+            Invoke-App $launch '/S /offline'
+          } finally {
+            Write-Host "Port stored:" (Test-Path "$state\Updates\desktop-port.txt")
+            Write-Host "Lock stored:" (Test-Path "$state\Updates\desktop.lock")
+            if(Test-Path "$state\Updates\desktop-port.txt"){
+              $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+              try {
+                $res=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
+                Write-Host "Result" $res.StatusCode "Version" ([regex]::Match($res.Content,'ARC \d+\.\d+\.\d+')).Value
+              } catch {Write-Host 'Desktop request failed' $_.Exception.GetType().Name}
+            }
+            Write-Host "Installed document" ([regex]::Match((Get-Content "$root\ARC.html" -Raw),'ARC \d+\.\d+\.\d+')).Value
+            Get-Process pythonw,msedge -ErrorAction SilentlyContinue|Select-Object Id,ProcessName,CPU|Format-Table
+          }
+          Confirm-Launch
+          Stop-TestSession
+          if ((Get-Content "$root\saved.arc.json" -Raw) -ne 'keep'){throw 'Project changed'}
+          Get-Content $log -Tail 24
+          Write-Host 'PASS locked-file failure, automatic recovery, delta, rollback, relaunch and project preservation'
