@@ -46,21 +46,35 @@ jobs:
            }finally{ws?.close();app.kill();}
           }
           
-          let report=html.replace(/(function\s+generate\(prompt,kind,duration,seed,options=\{\}\)\s*\{)/g,'$1 globalThis._g=generate;');
-          for(const [i,s] of scripts.entries()){
-           const declarations=[...s.matchAll(/\b(?:const|var|let)\s+([A-Za-z0-9_$]+)\s*=\s*(?:\(\s*(?:\(\s*\)\s*=>|function\b)|\{\s*[\n\r]|Object\.freeze)/g)].map(m=>m[1]);console.log('GROUPS',i,declarations.join(' '));
-           const calls=[...s.matchAll(/([\w$.]+)\s*\((?:c,\s*(?:layer|l)\b|prompt,\s*kind\b|layer,\s*(?:durationSeconds|seconds)\b)/g)].map(m=>m[1]);console.log('HOOKS',i,calls.join(' '));
+          function instrument(h){
+           return h.replace(/(function\s+generate\(\s*prompt,\s*kind,\s*duration,\s*seed,\s*options\s*=\s*\{\}\s*\)\s*\{)/g,'$1 globalThis._g=generate;globalThis._api={Intent,Cues,Recipes,Synth,Foley,Materials,ArcMeaning,AudioTools};')
+           .replace(/(function\s+buildDesign\(\s*\)\s*\{)/g,'$1 globalThis._bd=buildDesign;globalThis._ui={Interpretation,Direction,currentSettings};')
+           .replace(/(function\s+core\(\s*layer,\s*durationSeconds[^)]*\)\s*\{)/g,'$1 globalThis._context0=layer;')
+           .replace(/(function\s+effects\(\s*c,\s*layer\s*\)\s*\{)/g,'$1 globalThis._context=c;');
           }
-          const mock=String.raw;
-          report=report.replace(/(function\s+core\(layer,durationSeconds,loop=false,sr=48000,outline=null\)\s*\{)/g,'$1 globalThis._core=core;globalThis._render=render;');
-          report=report.replace(/(function\s+buildDesign\(\)\s*\{)/g,'$1 globalThis._bd=buildDesign;');
-          browser(report,async ev=>{
-           console.log('UI',await ev("Array.from(document.querySelectorAll('#create button')).map(x=>[x.textContent.trim().slice(0,30),x.dataset.action])"));
-           console.log('ATTACH',await ev("Object.keys(globalThis).filter(x=>x.startsWith('_'))"));
-           console.log('SAMPLE',await ev("JSON.stringify(globalThis._g?.('three heavy boot footsteps on wet gravel','One-shot',4,1002))?.slice(0,2200)"));
-           console.log('FACTS',await ev("JSON.stringify(['a key falling on tile','four knocks on solid oak','two soft taps on glass then one loud knock on wood','a pebble drops into a deep pond','a handful of coins spill on a concrete floor','a slow walk across crunchy snow','quiet rain on a tin roof','wooden door closing gently','heavy steel footsteps','fire crackling','a laser beam'].map(t=>[t,globalThis._g?.(t,'One-shot',4,42).layers?.map(x=>[x.type,x.name,x.start,x.duration,x.material])]))"));
-          }).catch(e=>{console.error(e.message);process.exitCode=1})
+          const subj=["a key falling on tile","four knocks on solid oak","two soft taps on glass then one loud knock on wood","a pebble drops into a deep pond","a handful of coins spill on a concrete floor","a slow walk across crunchy snow","quiet rain on a tin roof","wooden door closing gently","heavy steel footsteps","fire crackling","a laser beam","three heavy boot footsteps on wet gravel","boots crunch through dry leaves","knock twice on a hollow wooden door","three taps on glass","one firm knock on a metal door","two fast knocks, a short pause, then three slower taps on the same door","three footsteps on floorboards then two knocks on the door","a single footstep on concrete","slow footsteps on a wooden floor","a sequence of three sharp taps on a ceramic mug","soft rain on a window, no thunder"];
           
+          for(const name of ['generate','core','buildDesign','synth','get','render','parse','settings','plan','validate']){
+           const s=scripts[2];
+           for(const m of s.matchAll(new RegExp('function\\s+'+name+'\\s*\\(([^)]*)\\)\\s*\\{','g'))){
+           let i=m.index+m[0].length;let depth=1;for(;depth>0&&i<s.length;i++){depth+=Number(s[i]==='{')-Number(s[i]==='}')};
+           let f=s.slice(m.index,i);console.log('CALLS',name,m[1],m.index,i,[...new Set([...f.matchAll(/([a-zA-Z_][\w.]+)\(/g)].map(x=>x[1]).filter(x=>!['if','for','Math.max','Math.min'].includes(x)))].slice(0,90).join(' '));
+           }
+          }
+          browser(instrument(html),async ev=>{
+           const test=async js=>{try{console.log('OBS',await ev("JSON.stringify("+js+")"))}catch(e){console.log('ERROR',e.message.slice(0,250))}};
+           await test("Object.keys(globalThis).filter(x=>x.startsWith('_'))");
+           await test("Object.fromEntries(Object.entries({..._api,...globalThis._ui}).map(([k,x])=>[k,Object.keys(x)]))");
+           await test("Object.keys(_g('three knocks on a wooden door','One-shot',4,102))");
+           await test("_ui.currentSettings()");
+           await test("_api.Intent.parse('two soft taps on glass then one loud knock on wood',4)");
+           await test("_ui.Interpretation.get('two soft taps on glass then one loud knock on wood',4,'One-shot')");
+           await test("_api.ArcMeaning.parse('two soft taps on glass then one loud knock on wood')");
+           await test("_api.Synth.render(_g('three knocks on a wooden door','One-shot',4,102).project.layers[0],4,false,24000) && Object.keys(globalThis._context||{})");
+           await test("Object.keys(_api.Synth.render(_g('three knocks on a wooden door','One-shot',4,102).project.layers[0],4,false,24000))");
+           await test("("+JSON.stringify(subj)+").map(t=>[t,_g(t,'One-shot',4,42).project.layers.map(x=>[x.type,x.start,x.length,x.foley||x.material]),_api.Intent.parse(t,4)?.steps?.map(x=>[x.text,x.count])])");
+           await test("Array.from(document.querySelectorAll('#create button')).map(x=>[x.textContent.trim().slice(0,18),x.id,x.className])");
+          }).catch(e=>{console.error(e.message);process.exitCode=1})
           '@ | Set-Content -Encoding utf8NoBOM checks.cjs
           node checks.cjs
           if ($LASTEXITCODE) { throw 'Engine check failed' }
