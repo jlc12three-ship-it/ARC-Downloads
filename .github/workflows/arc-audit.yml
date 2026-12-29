@@ -1,0 +1,75 @@
+name: ARC distribution audit
+on:
+  push:
+    branches: ['qa/arc-desktop-reset']
+    paths: ['.github/workflows/arc-audit.yml']
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - name: Inventory official 0.17.6 distribution on a disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Setup.exe'
+          curl.exe -fsSL --retry 3 -o baseline.exe $uri
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '722001229e9be12a1968b4779180859a7ba810e82d9ddba284ac126623fa9eff') { throw 'Baseline failed verification' }
+          $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          function Run-Setup ($exe, $arguments) {
+              $p = Start-Process -FilePath "$pwd\$exe" -ArgumentList $arguments -PassThru
+              if (!$p.WaitForExit(75000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; throw "Setup did not exit" }
+              Write-Host "$exe exit $($p.ExitCode)"
+              if ($p.ExitCode) { throw 'Setup failed' }
+          }
+          python -c "from pathlib import Path; f=Path('baseline.exe').read_bytes(); Path('foundation.exe').write_bytes(f.split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_BEGIN',1)[1].split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_END',1)[0])"
+          if ($LASTEXITCODE -or (Get-FileHash foundation.exe).Hash -ne '2ec4f3be7e4e19bb626ece437517f13a868f3f90d44d7c06b94ccb90dd136634') { throw 'Unexpected foundation' }
+          Run-Setup 'foundation.exe' '/S /LOCALAI=0'
+          Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
+          Get-Content "$root\ARC-build.json" | Select-Object -First 24
+          Get-ChildItem $root,$root\ai -Force | Format-Table Name,Length
+          Get-ChildItem $root -File -Recurse | Sort-Object Length -Descending | Select-Object -First 20 Name,Length
+          Get-ChildItem $state -Recurse -ErrorAction SilentlyContinue | Select-Object -First 30 FullName
+          Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Get-ItemProperty | Where-Object { $_.DisplayName -like 'ARC*' } | Format-List DisplayName,InstallLocation,DisplayVersion,UninstallString
+          $w = New-Object -ComObject WScript.Shell
+          Get-ChildItem ([Environment]::GetFolderPath('Desktop')),([Environment]::GetFolderPath('Programs')) -Filter '*ARC*.lnk' -Recurse | ForEach-Object { $l=$w.CreateShortcut($_.FullName); Write-Host $_.FullName $l.TargetPath $l.Arguments $l.WorkingDirectory }
+          $inventory=@'
+          import ast, pathlib, sys, re
+          base=pathlib.Path(sys.argv[1])
+          for p in list(base.glob('*.py*'))+list((base/'ai').glob('*.py*')):
+              if p.suffix not in ('.py','.pyw'): continue
+              src=p.read_text(encoding='utf-8-sig')
+              tree=ast.parse(src)
+              paths=sorted(set(v.value for v in ast.walk(tree) if isinstance(v,ast.Constant) and isinstance(v.value,str) and len(v.value)<110 and re.search(r'(?i)(appdata|\.log|\.json|\.gguf|\.db|\.sqlite|\.exe|\.txt|\.bin|\.arc|\.bat|\.cmd|oddwave|^--|^/(api|updates)|^https?://[^?]+$|localstorage)',v.value)))
+              print(p.name, 'paths / options:', paths[:70])
+              print('imports',sorted(set(x.names[0].name if isinstance(x,ast.Import) else x.module or '' for x in ast.walk(tree) if isinstance(x,(ast.Import,ast.ImportFrom)))))
+              print('functions',[x.name for x in ast.walk(tree) if isinstance(x,(ast.ClassDef,ast.FunctionDef))][:120])
+          '@
+          $inventory | python - $root
+          if ($LASTEXITCODE) { throw 'Inventory failed' }
+  single:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fresh install from the public setup only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Setup.exe'
+          curl.exe -fsSL --retry 3 -o baseline.exe $uri
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '722001229e9be12a1968b4779180859a7ba810e82d9ddba284ac126623fa9eff') { throw 'Baseline failed verification' }
+          $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          function Run-Setup ($exe, $arguments) {
+              $p = Start-Process -FilePath "$pwd\$exe" -ArgumentList $arguments -PassThru
+              if (!$p.WaitForExit(75000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; throw "Setup did not exit" }
+              Write-Host "$exe exit $($p.ExitCode)"
+              if ($p.ExitCode) { throw 'Setup failed' }
+          }
+          Run-Setup 'baseline.exe' '/S /LOCALAI=0'
+          Get-Content "$root\ARC-build.json" -TotalCount 5
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Fresh install failed' }
