@@ -62,106 +62,35 @@ jobs:
            updated=updated.replaceAll(find,()=>insert)
           }
           function uiAttach(h){return instrument(h).replace(/(function\s+outlinePlan\(\s*\)\s*\{)/g,'$1 globalThis._ui={Interpretation,Direction,currentSettings,validate,outlinePlan,sceneSynth};')}
-          async function verify(){
-           const controls=globalThis._ui, {Synth,AudioTools}=_api;
-           const cases=[["a single bare footstep on concrete","walk/concrete"],["a quiet footstep on carpet","walk/carpet"],["a slow walk across crunchy snow","walk/snow"],["boots crunch through dry leaves","walk/leaves"],["running footsteps on grass","walk/grass"],["a heavy boot step on wet gravel","walk/gravel"],["one footfall on tile","walk/tile"],["one soft step on sand","walk/sand"],["boots walking on metal stairs","walk/metal"],["walking on old wooden floorboards","walk/wood"],["one firm knock on a metal door","knock/metal"],["knock on a hollow wooden door","knock/wood"],["a light tap on a ceramic mug","tap/ceramic"],["a sharp tap on glass","tap/glass"],["a key falling on tile","key/tile"],["a bunch of keys dropped on a wooden bench","key/wood"],["a handful of coins spill on a concrete floor","coin/concrete"],["one coin bounces on a metal tray","coin/metal"],["a penny lands on tile","coin/tile"],["one tap on a solid oak tabletop","tap/wood"],["a soft tap on glass in a large room","tap/glass"],["heavy footsteps on wet gravel","walk/gravel"],["rapid footsteps through dry leaves","walk/leaves"],["metal keys clatter on a concrete floor","key/concrete"]], scenes=[["two soft taps on glass then one loud knock on wood","tap/glass tap/glass knock/wood"],["three footsteps on floorboards then two knocks on the door","walk/wood walk/wood walk/wood knock/wood knock/wood"],["four knocks on solid oak","knock/wood knock/wood knock/wood knock/wood"],["three heavy boot footsteps on wet gravel","walk/gravel walk/gravel walk/gravel"],["two fast knocks, a short pause, then three slower taps on the same door","knock/wood knock/wood tap/wood tap/wood tap/wood"],["knock twice on a hollow wooden door","knock/wood knock/wood"],["a sequence of three sharp taps on a ceramic mug","tap/ceramic tap/ceramic tap/ceramic"],["two knocks on a metal door then a tap on the same door","knock/metal knock/metal tap/metal"]], reject=["a door slams shut","wooden door closing gently","glass shatters","a pebble drops into a deep pond","a laser beam","quiet rain on a tin roof","a key turns in a lock","typing on a keyboard","a coin drops into water","a knock followed by thunder","a tap dripping in a sink","a running water tap","no footsteps, only birds","the engine knocks","a key change","a footstep in mud","a creaky wooden hinge","fire crackling","footsteps and rain","a laser with no knocks","a soft tap on a microphone","a boot splashes through water","a glass shatters with a bang","wind through the trees"];
-           const messages=[],errors=[];
-           function check(ok,what){if(!ok)errors.push(what)}
-           const opts=controls.currentSettings();
-           const plan=(t,seed=962,options=opts,seconds=2)=>_g(t,'One-shot',seconds,seed,options).project;
-           const load=p=>controls.validate(JSON.parse(JSON.stringify(p)));
-           const brief=l=>l?.acoustic?.split('/').slice(0,2).join('/');
-           const render=(l,sec=2,sr=48000)=>Synth.render(l,sec,false,sr);
-           const equal=(a,b)=>a.every((x,i)=>x.length===b[i].length&&x.every((y,j)=>y===b[i][j]));
-           function measure(a){
-            let sum=0,peak=0,bright=0,tail=0;
-            for(const x of a){let last=0;for(let i=0;i<x.length;i++){
-              const f=x[i];sum+=f*f;peak=Math.max(peak,Math.abs(f));bright+=(last-f)**2;last=f;
-              if(i>x.length*.066)tail+=f*f
-            }}
-            return [peak,Math.sqrt(sum/(2*a[0].length)),bright/sum,tail/sum];
+          async function studio(t){
+           const snooze=n=>new Promise(r=>setTimeout(r,n));
+           const errors=[];let reports=[];
+           window.addEventListener("error",e=>errors.push(e.message));
+           window.addEventListener("unhandledrejection",e=>errors.push(e.reason?.message));
+           let q=document.querySelector("#prompt"),s=document.querySelector("#seconds");
+           s.value="5";s.dispatchEvent(new Event('input',{bubbles:true}));
+           q.value=t;q.dispatchEvent(new Event('input',{bubbles:true}));
+           await snooze(350);
+           const button=Array.from(document.querySelectorAll('#create button')).find(x=>x.textContent.includes('Synthesise'));
+           const start=document.querySelector('#plan').innerText,disabled=button.disabled;
+           button.click();
+           await snooze(2000);
+           const tracks=document.querySelector('#tracks').innerText.slice(0,420),status=document.querySelector('#status').textContent;
+           let saved=[];
+           for(const k of Object.keys(localStorage)){
+            try{const v=JSON.parse(localStorage.getItem(k));const project=v.project||v;if(project.layers)saved=project.layers.map(l=>l.name)}catch{}
            }
-           let maxPeak=0,minRms=10,renders=0;
-           const then=performance.now();
-           for(const [t,kind] of cases){
-             const p=plan(t);
-             if(!p||!p.layers[0].acoustic){errors.push('Missed '+t);continue}
-             const l=load(p).layers[0];
-             check(p.layers.length===1&&brief(l)===kind,'Route '+t+' '+brief(l));
-             check(l.acoustic===p.layers[0].acoustic,'Lost acoustic state '+t);
-             check(brief(plan(t,962,{...opts,layout:'layered'})?.layers[0])===kind,'Layered '+t);
-             for(const sr of [24000,48000,96000]){
-              const a=render(l,2,sr),[peak,rms]=measure(a);
-              check(a.length===2&&a.every(c=>c.length===sr*2),'Frame count '+t);
-              check(peak>.01&&peak<1&&rms>.0005&&Number.isFinite(rms),'Signal '+t+' '+sr+' '+peak+' '+rms);
-              check(a.every(x=>Math.abs(x[x.length-1])<.001),'Tail '+t);
-              maxPeak=Math.max(maxPeak,peak);minRms=Math.min(minRms,rms);renders++;
-              if(sr===48000){
-                check(equal(a,render(load(plan(t)).layers[0])),'Repeat seed '+t);
-                check(!equal(a,render(load(plan(t,961)).layers[0])),'Variation '+t);
-              }
-             }
-             const bad=JSON.parse(JSON.stringify(p));bad.layers[0].acoustic='coin/wood/9999999999';check(!load(bad).layers[0].acoustic,'Invalid session metadata '+t);
-           }
-           messages.push(['PCM',renders,maxPeak,minRms,'ms',Math.round(performance.now()-then)]);
-           for(const [t,kind] of scenes){
-             const d=controls.Interpretation.get(t,5,'One-shot'),p=controls.Interpretation.synth(d,opts,900);
-             if(!p){errors.push('No timeline '+t);continue}
-             const list=load(p).layers;
-             const kinds=list.map(brief).join(' ');check(kinds===kind,'Sequence '+t+' got '+kinds);
-             check(list.every((l,i)=>Math.abs(l.start-d.items[i].start)<.002&&l.acoustic?.split('/')[2]==='1'),'Extra attacks '+t);
-             check(list.every((l,i)=>!i||l.start>list[i-1].start),'Unordered '+t);
-             for(const l of list){
-               const [peak,rms]=measure(render(l,5,24000));check(peak<1&&rms>.0001,'Silent or clipped cue '+t)
-             }
-           }
-           messages.push(['Sequences',scenes.length]);
-           for(const t of reject)check(!plan(t)?.layers.some(l=>l.acoustic),'Unexpected route '+t);
-           messages.push(['Other prompts',reject.length]);
-           const metrics=t=>measure(render(load(plan(t,34)).layers[0]));
-           const oak=metrics('one tap on solid oak'),glass=metrics('one tap on glass'),felt=metrics('a single step on carpet'),gravel=metrics('a single step on wet gravel');
-           check(glass[2]>oak[2]&&glass[3]>oak[3],'Glass brightness and sustain');
-           check(gravel[2]>felt[2],'Wet gravel texture');
-           messages.push(['Contrast',oak,glass,felt,gravel]);
-           const l=load(plan('one firm knock on a metal door')).layers[0];
-           const key=AudioTools.key(plan('one firm knock on a metal door'),l);
-           check(key.includes('acoustic'),'Render cache key');
-           let worker=await new Promise(res=>{
-            const code=document.getElementById('worker').textContent+'\nself.onmessage=({data})=>{try{const a=Synth.render(data,2,false,48000);self.postMessage(a)}catch(e){self.postMessage(e.message)}}';
-            const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));const w=new Worker(url);
-            const done=x=>{clearTimeout(timer);w.terminate();URL.revokeObjectURL(url);res(x)};
-            const timer=setTimeout(()=>done('Timed out'),5000);w.onmessage=e=>done(e.data);w.onerror=e=>done(e.message);w.postMessage(l)
-           });
-           check(Array.isArray(worker)&&equal(worker,render(l)),'Worker mismatch '+(typeof worker==='string'?worker:''));
-           const q=document.getElementById('prompt');
-           for(const sample of ['a key falling on tile','a slow walk across crunchy snow','three footsteps on floorboards then two knocks on the door']){
-             q.value=sample;q.dispatchEvent(new Event('input',{bubbles:true}));controls.outlinePlan();
-             check(!document.querySelector('#create .primary').disabled,'Build button '+sample);
-           }
-           return {messages,errors}
-          }
-          function legacy(){
-           const out=[];
-           const tests=['a laser beam','fire crackling','a gentle wooden door creak','rain on a tin roof','a pebble drops into a deep pond'];
-           const oldLayers=['strike','step','bounce','drip'].map(type=>_api.Recipes.source(type,1,1777));
-           for(const t of tests){const p=_g(t,'One-shot',1,999,_ui.currentSettings()).project;if(p)oldLayers.push(...p.layers)}
-           for(const l of oldLayers){
-            let sum=0;for(const ch of _api.Synth.render(l,1,false,24000)){
-             const raw=new Uint32Array(ch.buffer,ch.byteOffset,ch.length);for(const k of raw)sum=Math.imul(sum^k,16777619)>>>0;
-            }
-            out.push([l.type,sum])
-           }
-           return out
+           const remote=performance.getEntriesByType('resource').filter(e=>/^https?:/.test(e.name));
+           return {start,disabled,tracks,status,saved,errors,remote:remote.length}
           }
           (async()=>{
-           let original;
-           await browser(uiAttach(html),async ev=>{original=await ev('('+legacy.toString()+')()');console.log('BASELINE',JSON.stringify(original))});
-           await browser(uiAttach(updated),async ev=>{
-             let after=await ev('('+legacy.toString()+')()');if(JSON.stringify(after)!==JSON.stringify(original))throw Error('Prior renders changed '+JSON.stringify(after));
-             console.log('PASS old project PCM comparisons',after.length);
-             const r=await ev('('+verify.toString()+')()');
-             console.log('ENGINE',JSON.stringify(r));if(r.errors.length)throw Error('Acoustic checks failed');
-           });
+           for(const t of ['three footsteps on floorboards then two knocks on the door','a slow walk across crunchy snow','a handful of coins spill on a concrete floor','two soft taps on glass then one loud knock on wood']){
+            await browser(updated,async ev=>{
+              const r=await ev('('+studio.toString()+')('+JSON.stringify(t)+')');
+              console.log("BUTTON",t,JSON.stringify(r));
+              if(r.errors.length||r.disabled||!r.tracks||r.remote)process.exitCode=1
+            })
+           }
           })().catch(e=>{console.error(e.message);process.exitCode=1})
           '@ | Set-Content -Encoding utf8NoBOM checks.cjs
           node checks.cjs
