@@ -30,30 +30,16 @@ jobs:
           Run-Setup 'foundation.exe' '/S /LOCALAI=0'
           Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
           if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
-          Get-ChildItem "$env:LOCALAPPDATA\Programs\Common","$env:COMMONPROGRAMFILES\VST3" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 25 | ForEach-Object { Write-Host $_.FullName $_.Length }
-          Get-ChildItem "$root\Notices" -Recurse -File | ForEach-Object { Write-Host $_.FullName }
-          Get-Content "$root\START-HERE.txt" | Select-String 'VST3|AppData|Qwen|GB|Ollama' | Select-Object -First 25
-          Get-Content "$root\NOUS-START.txt" | Select-Object -First 20
-          $test=@'
-          import studio, updates, pathlib, ast, inspect, sys, re
-          u=studio.UPDATER
-          print('status',u.status())
-          print('get',inspect.signature(u._download), inspect.signature(u._check))
-          print('version parser',updates.version('0.18.0'))
-          print('channel hash',updates.digest(u.settings))
-          print('pinned source',next(x.name for x in pathlib.Path(sys.argv[1]).glob('ai/*.py') if x.name=='updates.py'))
-          print('public baseline live')
-          u._check()
-          print(u.status())
-          for f in [updates.Updater._download,updates.Updater.path,studio.start]:
-              tree=ast.parse(__import__('textwrap').dedent(inspect.getsource(f)))
-              print(f.__name__,[(x.value) for x in ast.walk(tree) if isinstance(x,ast.Constant) and isinstance(x.value,(int,float,str)) and len(str(x.value))<80])
-          print('web page size',studio.PAGE.stat().st_size)
-          print('local AI',[(x.name,x.stat().st_size) for x in (studio.BASE/'Lib'/'site-packages').glob('*dist-info')])
-          '@
-          $test | & "$root\ai\python.exe" -B -X utf8 - $root
-          Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter '*vst3*' | ForEach-Object { Write-Host $_.FullName }
-          Get-FileHash "$state\Updates\update-channel.json" | Select-Object -ExpandProperty Hash
-          Write-Host (Test-Path "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
-          Get-Item 'HKCU:\Software\Oddwave Audio\*' -ErrorAction SilentlyContinue | Format-List *
-          exit 0
+          $ErrorActionPreference='Stop'
+          Set-Content "$root\sample-project.arc.json" 'legacy sample' -NoNewline
+          Set-Content "$state\PromptMemory.json" '{}' -NoNewline
+          New-Item -Type Directory -Path "$state\Models\small-sfx-v1" -Force | Out-Null
+          Set-Content "$state\Models\small-sfx-v1\placeholder.txt" 'do not remove' -NoNewline
+          Set-Content "$state\Updates\desktop-port.txt" '53002' -NoNewline
+          $p=Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -PassThru
+          if (!$p.WaitForExit(90000)){ throw 'Old uninstaller timed out' }
+          for($n=0;$n -lt 60;$n++){if(!(Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC')){break};Start-Sleep 1}
+          Start-Sleep 2
+          foreach($item in @("$root\sample-project.arc.json","$state\PromptMemory.json","$state\Models\small-sfx-v1\placeholder.txt","$state\Updates\desktop-port.txt","$root\ARC.exe","$root\Uninstall.exe")){ Write-Host (Split-Path $item -Leaf) (Test-Path $item) }
+          if(Test-Path $root){Get-ChildItem $root -Force|ForEach-Object{Write-Host 'remains' $_.Name}}
+          Write-Host 'Old registration remains:' (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC')
