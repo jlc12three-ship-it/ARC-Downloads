@@ -1,0 +1,34 @@
+name: ARC installed engine checks
+on:
+  push:
+    branches: ['qa/arc-019-acoustics']
+    paths: ['.github/workflows/arc-engine-qa.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - name: Install verified 0.18 and check runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe -fsSL --retry 3 "https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.18.0/ARC-0.18.0-Setup.exe" -o baseline.exe
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '5D745EA3C4B3478D695F120E603A3CF26202F8421FBBFA0E2CF3E96724BC82CA') { throw 'Baseline mismatch' }
+          $p = Start-Process -FilePath "$pwd\baseline.exe" -ArgumentList '/S' -PassThru
+          if (!$p.WaitForExit(75000) -or $p.ExitCode) { throw 'Install failed' }
+          $root=(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC').InstallLocation
+          Copy-Item "$root\ARC.html" .
+          @'
+          const fs=require('fs'),html=fs.readFileSync('ARC.html','utf8'),scripts=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].map(m=>m[2]);
+          console.log('CHECK',html.length, scripts.map(x=>x.length));
+          for(const [i,s] of scripts.entries()){
+           const fun=[...s.matchAll(/(?:function\s+([\w$]+)\s*\(([^()]{0,100})\)|(?:const|let|var)\s+([\w$]+)\s*=\s*\(?([\w$, ]{0,70})\)?\s*=>)/g)].map(m=>(m[1]||m[3])+'('+(m[2]||m[4])+')');
+           console.log('API',i,fun.join(' ')); 
+           console.log('DOM',i,[...s.matchAll(/(?:window|globalThis|self)\.([a-zA-Z0-9_]+)\s*=/g)].map(m=>m[1]).join(' '));
+          }
+          console.log('FIELDS', [...html.matchAll(/\bid="([\w-]+)"/g)].map(m=>m[1]).join(' '));
+          '@ | Set-Content -Encoding utf8NoBOM checks.cjs
+          node checks.cjs
+          if ($LASTEXITCODE) { throw 'Engine check failed' }
