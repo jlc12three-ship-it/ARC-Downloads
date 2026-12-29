@@ -62,11 +62,11 @@ jobs:
            static string State=Path.Combine(Local,@"Oddwave Audio\ARC"), Feed=Path.Combine(State,@"Updates\update-channel.json");
            static string Vst=Path.Combine(Local,@"Programs\Common\VST3\ARC Play.vst3\Contents\x86_64-win\ARC Play.vst3");
            static string Home=Path.Combine(Local,@"Programs\Oddwave Audio\ARC");
-           static string Docs=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Menu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Oddwave Audio");
+           static string Docs=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), StartMenu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Oddwave Audio");
            static string LogDir=Path.Combine(State,"Logs"), LogFile=Path.Combine(LogDir,"Desktop.log");
            static string Root, Me=Application.ExecutablePath;
            static string[] Args=Environment.GetCommandLineArgs().Skip(1).ToArray();
-           static bool IsSetup=Assembly.GetExecutingAssembly().GetManifestResourceNames().Contains("files.zip"), Quiet=Has("/S"), Update=Has("/UPDATE=1"), VST, Desk;
+           static bool IsSetup=Assembly.GetExecutingAssembly().GetManifestResourceNames().Contains("files.zip"), Quiet=Has("/S"), PatchMode=Has("/UPDATE=1"), VST, Desk;
            static bool Has(string opt){return Args.Contains(opt,StringComparer.OrdinalIgnoreCase);}
            static string Get(string opt){string v=Args.FirstOrDefault(a=>a.StartsWith(opt,StringComparison.OrdinalIgnoreCase));return v==null?"":v.Substring(opt.Length);}
            static string Q(string s){return "\""+s+"\"";}
@@ -99,14 +99,14 @@ jobs:
               return map;
            }
            static void Write(string path,string data){
-              Directory.CreateDirectory(Path.GetDirectoryName(path));string tmp=path+"."+Guid.NewGuid().ToString("N");File.WriteAllText(tmp,data,new UTF8Encoding(false));Move(tmp,path);
+              Directory.CreateDirectory(Path.GetDirectoryName(path));string tmp=path+"."+Guid.NewGuid().ToString("N");File.WriteAllText(tmp,data,new UTF8Encoding(false));AtomicMove(tmp,path);
            }
-           static void Move(string tmp,string dst){if(File.Exists(dst))File.Replace(tmp,dst,null,true);else File.Move(tmp,dst);}
+           static void AtomicMove(string tmp,string dst){if(File.Exists(dst))File.Replace(tmp,dst,null,true);else File.Move(tmp,dst);}
            static bool Active(){
               string f=Path.Combine(State,@"Updates\desktop.lock");if(!File.Exists(f))return false;
               try{using(var l=new FileStream(f,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite)){l.Lock(0,1);l.Unlock(0,1);}return false;}catch(IOException){return true;}
            }
-           static void Closed(){Ensure(!Active(),"Save your work and close ARC before continuing. Allow its local engine to finish.");}
+           static void RequireClosed(){Ensure(!Active(),"Save your work and close ARC before continuing. Allow its local engine to finish.");}
            static void Link(string path,string file){
              Directory.CreateDirectory(Path.GetDirectoryName(path));
              dynamic w=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
@@ -126,13 +126,22 @@ jobs:
                k.SetValue("UninstallString",Q(R(Product))+" /uninstall");k.SetValue("QuietUninstallString",Q(R(Product))+" /uninstall /S");k.SetValue("NoModify",1);k.SetValue("NoRepair",0);k.SetValue("ModifyPath",Q(R(Product))+" /tools");
              }
              Link(Path.Combine(Docs,"Oddwave ARC.lnk"),Desk?Product:null);
-             Link(Path.Combine(Menu,"ARC.lnk"),Product);Link(Path.Combine(Menu,"ARC Listening Room.lnk"),"ARC-Listening-Room.html");
+             Link(Path.Combine(StartMenu,"ARC.lnk"),Product);Link(Path.Combine(StartMenu,"ARC Listening Room.lnk"),"ARC-Listening-Room.html");
+           }
+           static void RememberBase(Dictionary<string,string> files){
+              if(File.Exists(M("repair-base.zip"))||Directory.GetFiles(Work,"repair-*.zip").Length!=0)return;
+              string tmp=M("base-"+Guid.NewGuid().ToString("N")+".tmp");
+              try{
+                 using(var z=ZipFile.Open(tmp,ZipArchiveMode.Create))
+                   foreach(var kv in files)if(Included(kv.Key)&&File.Exists(Target(kv.Key)))z.CreateEntryFromFile(Target(kv.Key),kv.Key,CompressionLevel.Fastest);
+                 AtomicMove(tmp,M("repair-base.zip"));
+              }finally{if(File.Exists(tmp))File.Delete(tmp);}
            }
            static bool Included(string name){return name!="@vst"||VST;}
            static string CopyOut(ZipArchiveEntry e,string dest,string expected){
              Safe(dest);Directory.CreateDirectory(Path.GetDirectoryName(dest));string tmp=dest+".arc-"+Guid.NewGuid().ToString("N");
              try{using(var input=e.Open())using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write)){input.CopyTo(f);f.Flush(true);}
-               Ensure(Hash(tmp)==expected,"Integrity check failed for "+e.FullName);Move(tmp,dest);return dest;
+               Ensure(Hash(tmp)==expected,"Integrity check failed for "+e.FullName);AtomicMove(tmp,dest);return dest;
              }finally{if(File.Exists(tmp))File.Delete(tmp);}
            }
            static void ClearOwned(string dir){
@@ -152,28 +161,32 @@ jobs:
                 if(fields[1]==""){if(File.Exists(dest))File.Delete(dest);continue;}
                 Ensure(Regex.IsMatch(fields[3],@"^\d+\.bak$"),"Bad recovery record");
                 string src=Path.Combine(dir,fields[3]);Ensure(Hash(src)==fields[1],"Damaged recovery file");
-                string temp=dest+Guid.NewGuid().ToString("N");File.Copy(src,temp);Move(temp,dest);
+                string temp=dest+Guid.NewGuid().ToString("N");File.Copy(src,temp);AtomicMove(temp,dest);
              }
              string original=Read(Path.Combine(dir,"index"));if(original=="")File.Delete(M("index"));else Write(M("index"),original);
+             if(prev==""&&String.Equals(Reg("InstallLocation",""),Root,StringComparison.OrdinalIgnoreCase)){
+                 Link(Path.Combine(Docs,"Oddwave ARC.lnk"),null);Link(Path.Combine(StartMenu,"ARC.lnk"),null);Link(Path.Combine(StartMenu,"ARC Listening Room.lnk"),null);
+                 Registry.CurrentUser.DeleteSubKeyTree(Unkey,false);
+             }
              if(prev!=""){
                 if(File.Exists(R(Product)))Register();
                 else{using(var k=Registry.CurrentUser.CreateSubKey(Unkey)){
                   k.SetValue("DisplayVersion",prev);k.SetValue("UninstallString",Q(R("Uninstall.exe")));k.SetValue("QuietUninstallString",Q(R("Uninstall.exe"))+" /S");k.SetValue("Publisher","Oddwave Audio");k.SetValue("NoRepair",1);k.DeleteValue("ModifyPath",false);}
-                  Link(Path.Combine(Menu,"ARC.lnk"),"ARC.exe");if(Desk)Link(Path.Combine(Docs,"Oddwave ARC.lnk"),"ARC.exe");}
+                  Link(Path.Combine(StartMenu,"ARC.lnk"),"ARC.exe");if(Desk)Link(Path.Combine(Docs,"Oddwave ARC.lnk"),"ARC.exe");}
              }
-             Write(M("hold"),Release);File.Delete(M("trial"));ClearOwned(dir);Log("Recovered "+prev);
+             if(prev=="")Write(M("removed"),"ARC");else Write(M("hold"),Release);File.Delete(M("trial"));ClearOwned(dir);Log("Recovered "+prev);
            }
-           static void Recover(){if(File.Exists(M(@"pending\journal"))){Closed();Restore(M("pending"),false);}}
+           static void Recover(){if(File.Exists(M(@"pending\journal"))){RequireClosed();Restore(M("pending"),false);}}
            static void Install(){
-             Closed();Safe(Root);Safe(Work);Safe(Feed);
+             RequireClosed();Safe(Root);Safe(Work);Safe(Feed);
              string reg=Reg("InstallLocation","");
              Ensure(reg==""||String.Equals(Path.GetFullPath(reg).TrimEnd('\\'),Root,StringComparison.OrdinalIgnoreCase),"ARC is already registered in another folder. Use its current location.");
-             Ensure(Root.Length<150 && Root.Length>3 && !Root.StartsWith(@"\\") && !Root.StartsWith(State,StringComparison.OrdinalIgnoreCase),"Choose a short local Programs folder.");
+             Ensure(Root.Length<130 && Root.Length>3 && !Root.StartsWith(@"\\") && !Root.StartsWith(State,StringComparison.OrdinalIgnoreCase),"Choose a short local Programs folder.");
              Directory.CreateDirectory(Root);
              Ensure(reg!=""||!Directory.EnumerateFileSystemEntries(Root).Any()||File.Exists(M("removed"))||File.Exists(M(@"pending\journal")),"Choose a new, empty folder to keep existing files safe.");
              Directory.CreateDirectory(Work);Recover();
              string old=Installed();if(old!="")Ensure(new Version(old)<=new Version(Release),"ARC will not install an older build.");
-             if(Update)Ensure(old!=""&&reg!="","Update requires an existing ARC installation.");
+             if(PatchMode)Ensure(old!=""&&reg!="","Update requires an existing ARC installation.");
              string dir=M("pending");ClearOwned(dir);Directory.CreateDirectory(dir);
              using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("files.zip"))
              using(var z=new ZipArchive(stream,ZipArchiveMode.Read)){
@@ -182,9 +195,11 @@ jobs:
                var changed=new List<string>();
                foreach(var kv in files)if(Included(kv.Key)){
                  string dest=Target(kv.Key);if(Hash(dest)==kv.Value)continue;
+                 if(kv.Key=="@vst"&&File.Exists(dest))Ensure(old!=""&&Reg("InstalledVST3","0")=="1","An existing plug-in is installed. Clear ARC Play VST3 to keep it.");
                  Ensure(z.GetEntry(kv.Key)!=null,"ARC needs a full repair. Open Diagnostics and choose Repair.");
                  Safe(dest);changed.Add(kv.Key);
                }
+               if(z.GetEntry("ai/pythonw.exe")==null)RememberBase(files);
                Write(Path.Combine(dir,"version"),old);Write(Path.Combine(dir,"index"),Read(M("index")));Write(Path.Combine(dir,"journal"),"");
                try{
                  int seq=0;
@@ -198,7 +213,7 @@ jobs:
                  Write(M("index"),index);Register();
                  string cache=M("repair-"+Release+".zip");
                  if(!File.Exists(cache)||z.GetEntry("ai/pythonw.exe")!=null){
-                   stream.Position=0;string tmp=cache+".tmp";using(var save=File.Create(tmp))stream.CopyTo(save);Move(tmp,cache);
+                   stream.Position=0;string tmp=cache+".tmp";using(var save=File.Create(tmp))stream.CopyTo(save);AtomicMove(tmp,cache);
                  }
                  if(old!=Release&&old!=""){Write(M("trial"),Release);ClearOwned(M("previous"));Directory.Move(dir,M("previous"));}
                  else ClearOwned(dir);
@@ -231,14 +246,14 @@ jobs:
               }finally{foreach(var z in archives)z.Dispose();}
            }
            static void Remove(){
-             Closed();Safe(Work);
+             RequireClosed();Safe(Work);
              var map=Catalog(Read(M("index")));
              foreach(var kv in map)if(Included(kv.Key)&&kv.Key!="@channel"){
                string f=Target(kv.Key);Safe(f);if(Hash(f)==kv.Value)File.Delete(f);
              }
-             foreach(string link in new[]{Path.Combine(Docs,"Oddwave ARC.lnk"),Path.Combine(Menu,"ARC.lnk"),Path.Combine(Menu,"ARC Listening Room.lnk")})Link(link,null);
+             foreach(string link in new[]{Path.Combine(Docs,"Oddwave ARC.lnk"),Path.Combine(StartMenu,"ARC.lnk"),Path.Combine(StartMenu,"ARC Listening Room.lnk")})Link(link,null);
              ClearOwned(M("previous"));ClearOwned(M("pending"));
-             foreach(string f in Directory.GetFiles(Work,"repair-*.zip"))if(Regex.IsMatch(Path.GetFileName(f),@"^repair-\d+\.\d+\.\d+\.zip$"))File.Delete(f);
+             foreach(string f in Directory.GetFiles(Work,"repair-*.zip"))if(Path.GetFileName(f)=="repair-base.zip"||Regex.IsMatch(Path.GetFileName(f),@"^repair-\d+\.\d+\.\d+\.zip$"))File.Delete(f);
              foreach(string f in new[]{"index","trial","hold"})File.Delete(M(f));
              Write(M("removed"),"ARC");
              Registry.CurrentUser.DeleteSubKeyTree(Unkey,false);Log("Uninstalled managed files. User content retained.");
@@ -289,7 +304,7 @@ jobs:
               throw new Exception("ARC did not respond. Open Diagnostics to repair or restore the previous build.");
            }
            static void RunHelper(){
-              WaitParent();Closed();Recover();
+              WaitParent();RequireClosed();Recover();
               if(Has("/uninstall"))Remove();
               if(Has("/repair")){Check(true);if(!Quiet)MessageBox.Show("ARC files and shortcuts verified.","ARC");}
               if(Has("/rollback")){Restore(M("previous"),true);if(!Quiet&&!Has("/resume"))MessageBox.Show("The previous build has been restored.","ARC");}
@@ -301,7 +316,7 @@ jobs:
                Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
                Application.ThreadException+=(s,e)=>Error(e.Exception);
                Root=Path.GetFullPath((IsSetup||Has("/helper"))?Reg("InstallLocation",Home):Path.GetDirectoryName(Me)).TrimEnd('\\');
-               if(IsSetup&&!Update&&Get("/DIR=")!="")Root=Path.GetFullPath(Get("/DIR=")).TrimEnd('\\');
+               if(IsSetup&&!PatchMode&&Get("/DIR=")!="")Root=Path.GetFullPath(Get("/DIR=")).TrimEnd('\\');
                VST=Reg("InstalledVST3","1")=="1";Desk=Reg("InstalledShortcut","1")=="1";
                if(IsSetup&&Has("/NOVST")&&Installed()=="")VST=false;
                WaitParent();
@@ -312,7 +327,7 @@ jobs:
                    if(Has("/helper")){Ensure(Reg("InstallLocation","")==Root,"ARC installation not found");RunHelper();return 0;}
                    if(!IsSetup&&(Has("/repair")||Has("/rollback")||Has("/uninstall"))){
                      if(!Quiet&&MessageBox.Show(Has("/uninstall")?"Remove ARC and its managed plug-in? Your projects, preferences and models will be kept.":Has("/rollback")?"Restore the previous ARC build?":"Verify and repair ARC files and shortcuts?","ARC",MessageBoxButtons.YesNo)!=DialogResult.Yes)return 0;
-                     Closed();CopyHelper(Has("/repair")?"/repair":Has("/rollback")?"/rollback":"/uninstall");return 0;
+                     RequireClosed();CopyHelper(Has("/repair")?"/repair":Has("/rollback")?"/rollback":"/uninstall");return 0;
                    }
                    if(IsSetup&&Quiet){Install();if(Has("/auto"))Start(R(Product),"/offline /parent="+Process.GetCurrentProcess().Id,Root);return 0;}
                    if(!IsSetup&&Has("/verify")){Check(false);return 0;}
@@ -324,7 +339,7 @@ jobs:
                return 0;
              }catch(Exception e){
                Error(e);
-               if(IsSetup&&Has("/auto")&&File.Exists(R(Product))){Write(M("hold"),Release);Start(R(Product),"/offline",Root);}
+               if(IsSetup&&Has("/auto")&&File.Exists(R(Product))&&!Active()){Write(M("hold"),Release);Start(R(Product),"/offline",Root);}
                return 1;
              }
            }
@@ -397,7 +412,7 @@ jobs:
                browse.Enabled=Reg("InstallLocation","")=="";
                desk=Place(new CheckBox(),390,338,224,28,"Desktop shortcut",14,ink,false);desk.Checked=Desk;
                vst=Place(new CheckBox(),620,338,222,28,"ARC Play VST3",14,ink,false);vst.Checked=VST;vst.Enabled=v=="";
-               model=Place(new CheckBox(),390,373,452,28,"Set up Local AI   ·   1.20 GB on first use",14,ink,false);model.Checked=v=="";
+               model=Place(new CheckBox(),390,373,452,28,"Set up Local AI   ·   optional 1.20 GB download",14,ink,false);model.Checked=false;
                Btn("Model licence",390,411,166,32,()=>Process.Start("https://stability.ai/community-license-agreement"));
              }else{
                Txt("STARTUP",390,337,250,25,12,accent,true);
@@ -411,7 +426,7 @@ jobs:
              FormClosing+=(s,e)=>{if(busy)e.Cancel=true;};
              Shown+=async(s,e)=>{if(IsSetup)return;
                 if(Has("/tools")||(ModifierKeys&Keys.Shift)!=0){pause=true;title.Text="Launch settings";detail.Text="Automatic startup paused.";Diagnostics();return;}
-                await Task.Delay(1400);if(!IsDisposed&&!busy&&!pause)Run(false);
+                await Task.Delay(2400);if(!IsDisposed&&!busy&&!pause)Run(false);
              };
            }
            void Diagnostics(){
@@ -425,7 +440,7 @@ jobs:
               menu.Items.Add("Open offline",null,(s,e)=>Run(true));menu.Show(tools,new Point(0,0),ToolStripDropDownDirection.AboveRight);
            }
            void Maintenance(string action){
-             Closed();if(MessageBox.Show(action=="/repair"?"Repair ARC from the local cache?":"Restore the previous build? User data will be kept.","ARC",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+             RequireClosed();if(MessageBox.Show(action=="/repair"?"Repair ARC from the local cache?":"Restore the previous build? User data will be kept.","ARC",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
              CopyHelper(action);Close();
            }
            void LockUI(bool locked){busy=locked;go.Enabled=check.Enabled=tools.Enabled=!locked;if(IsSetup)foreach(Control c in Controls)if(c is CheckBox||c.Text=="Browse")c.Enabled=!locked&&!done&&(c.Text!="Browse"||Reg("InstallLocation","")=="")&&(c!=vst||Installed()=="");}
@@ -435,11 +450,11 @@ jobs:
              try{
                if(IsSetup){
                  if(done){Start(R(Product),"/parent="+Process.GetCurrentProcess().Id,Root);close=true;return;}
-                 Desk=desk.Checked;VST=vst.Checked;title.Text="Installing ARC";ProgressTo("Verifying and installing the desktop runtime.",25);
+                 Desk=desk.Checked;VST=vst.Checked;title.Text="Installing ARC";ProgressTo("Installing ARC, its local engine and recovery files.",25);
                  await Task.Run(()=>Install());done=true;go.Text="Launch ARC";tools.Text="Close";title.Text="ARC is installed";
                  if(model.Checked){
                    ProgressTo("Preparing Local AI. Existing model files will be reused. You can resume inside ARC if interrupted.",72);
-                   int result=await Task.Run(()=>{using(var p=Start(R("ai/pythonw.exe"),"-B -X utf8 setup_model.py",R("ai"))){p.WaitForExit();return p.ExitCode;}});
+                   int result=await Task.Run(()=>{using(var p=Start(R("ai/pythonw.exe"),"-B -X utf8 setup_model.py",R("ai"))){if(!p.WaitForExit(1800000)){try{p.Kill();}catch{}return -1;}return p.ExitCode;}});
                    if(result!=0){Log("Model setup exit "+result);ProgressTo("Local AI setup paused. Select Local AI inside ARC to resume.",100);return;}
                  }
                  ProgressTo("ARC and its audio runtime are ready.",100);return;
@@ -453,7 +468,7 @@ jobs:
                       target.Text=parts[1];title.Text="Updating ARC";ProgressTo("Downloading and verifying the update.",55);
                       string[] patch=(await Task.Run(()=>Lookup(true,parts[1]))).Split('|');
                       Ensure(patch.Length==2&&Regex.IsMatch(patch[1],@"^ARC-[a-zA-Z0-9.\-]+\.exe$"),"Unexpected update location");
-                      string file=Path.Combine(State,"Updates",patch[1]);Ensure(Hash(file)==patch[0],"Update verification failed.");Closed();
+                      string file=Path.Combine(State,"Updates",patch[1]);Ensure(Hash(file)==patch[0],"Update verification failed.");RequireClosed();
                       ProgressTo("Applying the verified update.",90);
                       Start(file,"/S /UPDATE=1 /LOCALAI=0 /auto /parent="+Process.GetCurrentProcess().Id,Root);close=true;return;
                     }
@@ -684,6 +699,45 @@ jobs:
             for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
             if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
           }
+          curl.exe -fsSL --retry 3 -o test-feed.json "https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/latest.json"
+          curl.exe -fsSL --retry 3 -o current.exe "https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Update.exe"
+          if ($LASTEXITCODE -or (Get-FileHash current.exe).Hash -ne '240aea7dd37389bdb30ae96c19b497bac043f4ce02ec453a581d1a82d735e40c'){throw 'Bad pinned update'}
+          $test=@'
+          import io,json,studio,updates,sys,os,pathlib
+          u=studio.UPDATER
+          feed=updates.config(u.settings)['feed']
+          raw=pathlib.Path('test-feed.json').read_bytes()
+          doc=json.loads(raw)
+          m=updates.verify(doc,updates.config(u.settings))
+          assert m['version']==sys.argv[1]
+          payload=pathlib.Path(sys.argv[2]).read_bytes()
+          u.current='0.17.5'
+          def down(url):raise OSError('server unavailable')
+          u.transport=down;u._check(); assert u.status()['state']=='error'
+          u.transport=lambda url:io.BytesIO(raw)
+          u._check();assert u.status()['state']=='available'
+          def drop(url):
+              if url==feed:return io.BytesIO(raw)
+              class Partial(io.BytesIO):
+                  def read(self,*args):
+                      if self.tell()>0: raise OSError('interrupted')
+                      return super().read(*args)[:1024]
+              return Partial(payload)
+          for get in [drop, lambda url:io.BytesIO(raw if url==feed else b'X'+payload[1:])]:
+              u.transport=get;u._check();u._download(u.manifest)
+              print('fault outcome',u.status()['state'])
+              assert u.status()['state']!='ready' and not u.path(m).exists()
+          doc['release']['notes']='altered'
+          u.transport=lambda url:io.BytesIO(json.dumps(doc).encode())
+          u._check();assert u.status()['state']=='error'
+          u.transport=lambda url:io.BytesIO(raw if url==feed else payload)
+          u._check();u._download(u.manifest)
+          assert u.status()['state']=='ready' and updates.verified_setup(u.path(m),m)
+          print('PASS outage, interruption, same-size corruption, signature rejection and verified retry',u.path(m).name)
+          u.path(m).unlink()
+          '@
+          $test | & "$root\ai\python.exe" -B -X utf8 - 0.17.6 "current.exe"
+          if($LASTEXITCODE){throw 'Transport fault check failed'}
           $launch="$root\ARC Launcher.exe"
           Set-Content "$root\saved.arc.json" 'keep' -NoNewline
           $runtime=Get-Item "$root\ai\pythonw.exe"
@@ -707,3 +761,68 @@ jobs:
           if ((Get-Content "$root\saved.arc.json" -Raw) -ne 'keep'){throw 'Project changed'}
           Get-Content $log -Tail 24
           Write-Host 'PASS locked-file failure, automatic recovery, delta, rollback, relaunch and project preservation'
+  gui:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: arc-windows
+          path: out
+      - name: Windows gui checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
+          $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
+          $setup="$pwd\out\ARC-0.18.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.18.0-Update.exe"
+          $log="$state\Logs\Desktop.log"
+          function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
+            $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
+            if (!$p.WaitForExit(90000)){throw "Timed out: $exe"}
+            if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
+          }
+          function Assert-Ready([string]$version){
+            if ((Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne $version) {throw 'Installation marker mismatch'}
+            if ((Get-ItemProperty $reg).DisplayVersion -ne $version) {throw 'Windows uninstall entry mismatch'}
+          }
+          function Confirm-Launch(){
+            $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+            $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
+            if ($page.Content -notmatch 'ARC 0\.18\.0'){ throw 'Studio endpoint missing' }
+            Write-Host "Verified desktop server on port $port"
+          }
+          function Stop-TestSession(){
+            # Disposable runner only. Do not terminate browsers belonging to other workloads.
+            Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            Start-Sleep 1
+          }
+          function Wait-For([scriptblock]$test){
+            for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
+            if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
+          }
+          $root="$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+          $p=Start-Process -FilePath $setup -PassThru
+          Wait-For { $p.Refresh(); $p.MainWindowHandle -ne 0 }
+          $win=[System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+          function Find-Element($name){
+            $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+            return $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+          }
+          $install=Find-Element 'Install ARC'
+          if(!$install -or !(Find-Element 'Browse') -or !(Find-Element 'Desktop shortcut') -or !(Find-Element 'ARC Play VST3')){throw 'Missing setup controls'}
+          $btn=New-Object System.Windows.Automation.AndCondition([System.Windows.Automation.Condition[]]@(
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,'Install ARC')),
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button))
+          ))
+          $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$btn).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+          Wait-For { $null -ne (Find-Element 'Launch ARC') }
+          Assert-Ready '0.18.0'
+          (Find-Element 'Launch ARC').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+          Wait-For { (Test-Path $log) -and (Select-String 'Studio ready' $log -Quiet) }
+          Confirm-Launch
+          Get-Content $log -Tail 8
+          Write-Host 'PASS graphical setup, destination browser control, shortcut controls, Launch ARC and studio readiness'
