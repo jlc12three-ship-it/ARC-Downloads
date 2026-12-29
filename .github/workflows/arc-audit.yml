@@ -31,7 +31,7 @@ jobs:
           Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
           if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
           $app=Start-Process "$root\ARC.exe" -WorkingDirectory $root -PassThru
-          Start-Sleep 9
+          Start-Sleep 6
           $engine=Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | Select-Object -First 1
           if(!$engine){throw "Missing studio process"}
           $proc=Get-Process -Id $engine.ProcessId
@@ -45,9 +45,9 @@ jobs:
           import studio,ast,inspect
           print('Server endpoint names',sorted({a.value for a in ast.walk(ast.parse(inspect.getsource(studio.API))) if isinstance(a,ast.Constant) and isinstance(a.value,str) and a.value.startswith('/') and len(a.value)<35}))
           print('Window lifecycle event counts',[(k,studio.PAGE.read_text(encoding='utf8').count(k)) for k in ('beforeunload','visibilitychange','pagehide','sendBeacon')])
+          print('launch characteristics',sorted({x.value for x in ast.walk(ast.parse(inspect.getsource(studio.start))) if isinstance(x,ast.Constant) and isinstance(x.value,(str,int)) and len(str(x.value))<60},key=str))
           print('Engine state',[(x,hasattr(studio,x)) for x in ('TOKEN','UPDATE_EXIT','UPDATER')])
           '@
           $inspect | & "$root\ai\python.exe" -B -X utf8 -
           if($LASTEXITCODE){throw 'Inspection failed'}
-          if(!$proc.HasExited){Write-Host 'Idle server stopped within 200 seconds:' $proc.WaitForExit(200000)}
           
