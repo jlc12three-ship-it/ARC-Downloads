@@ -1,0 +1,186 @@
+name: Release ARC 0.17.4 and test Windows update
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/arc-0174.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: arc-stable-publish
+  cancel-in-progress: false
+env:
+  TAG: v0.17.4
+  SETUP_SHA: 'f37ef3babf1a24ecc71a4a2505701236e90b63654abd68ad8bd1be631879a5bc'
+  UPDATE_SHA: '2a82ca0a784309488d30e7bdb162bda8c8658a9ca79b0fa92b7ec8835928c0bc'
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Reconstruct and verify both Windows binaries
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q '.tagName')" = v0.17.3
+          mkdir "$RUNNER_TEMP/arc-release"
+          cd "$RUNNER_TEMP/arc-release"
+          for file in setup.zst update.zst; do
+            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/.github/release-assets/$TAG/$file?ref=$GITHUB_SHA" > "$file"
+          done
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/update-channel.json?ref=$GITHUB_SHA" > update-channel.json
+          curl --fail --location --retry 3 -sS "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.17.3/ARC-0.17.3-Setup.exe" -o previous.exe
+          echo '96d0499c6118ef40b80818d7b15bb2bdc061250922dad18d64f6f7468476218f  previous.exe' | sha256sum -c -
+          echo '4306b806980ace52e828971d16b6a552e2233e89b582b481b8a49f16b4aa2f14  update-channel.json' | sha256sum -c -
+          echo '0bbb386221f61730599569257aa676efb9c6b5f84aacaf57de3c7670755bc5a5  setup.zst' | sha256sum -c -
+          echo 'ddcc170808c86954e8f3d28c3d572c8489649fab5842d50c9d17aeb39bad9836  update.zst' | sha256sum -c -
+          zstd -d -q --long=27 --patch-from=previous.exe setup.zst -o ARC-0.17.4-Setup.exe
+          echo "$SETUP_SHA  ARC-0.17.4-Setup.exe" | sha256sum -c -
+          zstd -d -q --long=27 --patch-from=ARC-0.17.4-Setup.exe update.zst -o ARC-0.17.4-Update.exe
+          echo "$UPDATE_SHA  ARC-0.17.4-Update.exe" | sha256sum -c -
+      - name: Verify publisher key and sign installer manifest
+        shell: bash
+        env:
+          ARC_RELEASE_SIGNING_KEY: ${{ secrets.ARC_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/arc-release"
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$ARC_RELEASE_SIGNING_KEY" > "$key"
+          unset ARC_RELEASE_SIGNING_KEY
+          python3 - "$key" <<'PY'
+          import base64,hashlib,json,os,subprocess,sys
+          from pathlib import Path
+          key=sys.argv[1]
+          config=json.loads(Path('update-channel.json').read_text())
+          modulus=subprocess.check_output(['openssl','rsa','-in',key,'-noout','-modulus'],stderr=subprocess.DEVNULL,text=True).strip().split('=',1)[1].lower()
+          if modulus!=config['rsa_n'] or config['rsa_e']!=65537:
+              raise SystemExit('Signing secret does not match pinned publisher key')
+          tag=os.environ['TAG'];version=tag[1:]
+          repo=os.environ['GITHUB_REPOSITORY']
+          setup=Path(f'ARC-{version}-Update.exe')
+          size=setup.stat().st_size
+          with setup.open('rb') as f:
+              if f.read(2)!=b'MZ' or not 0<size<=1024**3:raise SystemExit('Invalid Windows installer')
+              f.seek(0);digest=hashlib.file_digest(f,'sha256').hexdigest()
+          m=dict(product='oddwave.arc.windows-x64',channel='stable',version=version,url=f'https://github.com/{repo}/releases/download/{tag}/{setup.name}',size=size,sha256=digest,notes='Show updates on Create and Studio. Includes download size, release notes and last check time. Keeps your existing runtime, AI models and projects.')
+          data=json.dumps(m,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode('ascii')
+          sig=subprocess.check_output(['openssl','dgst','-sha256','-sign',key],input=data)
+          Path('latest.json').write_text(json.dumps(dict(release=m,signature=base64.b64encode(sig).decode('ascii')),indent=2))
+          PY
+
+      - name: Stage the signed patch and full installer as a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/arc-release"
+          gh release create "$TAG" ARC-0.17.4-Setup.exe ARC-0.17.4-Update.exe latest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "ARC 0.17.4 — Desktop updater" --notes "The update button now appears on Create and Studio. Update confirmations show the package size and release notes. Hover over the update button for the last check time. Existing installations use the smaller in-app update. For a new Windows installation, choose ARC-0.17.4-Setup.exe."
+          echo "MANIFEST_SHA=$(sha256sum latest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        id: draft
+    outputs:
+      manifest_sha: ${{ steps.draft.outputs.MANIFEST_SHA }}
+  validate:
+    runs-on: windows-latest
+    needs: stage
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - name: Install pinned ARC 0.17.3 on clean Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = Join-Path $PWD 'ARC-0.17.3-Setup.exe'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.3/ARC-0.17.3-Setup.exe'
+          curl.exe --fail --location --retry 3 --output $file $uri
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $file).Hash -ne '96d0499c6118ef40b80818d7b15bb2bdc061250922dad18d64f6f7468476218f') { throw 'Unexpected baseline installer' }
+          python -c "from pathlib import Path; f=Path('ARC-0.17.3-Setup.exe').read_bytes(); Path('foundation.exe').write_bytes(f.split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_BEGIN',1)[1].split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_END',1)[0])"
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath 'foundation.exe').Hash -ne '2ec4f3be7e4e19bb626ece437517f13a868f3f90d44d7c06b94ccb90dd136634') { throw 'Unexpected foundation' }
+          $install = Start-Process -FilePath "$PWD\foundation.exe" -ArgumentList '/S','/LOCALAI=0' -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw "Foundation failed with exit $($install.ExitCode)" }
+          $result = Start-Process -FilePath $file -ArgumentList '/S','/LOCALAI=0','/UPDATE=1' -PassThru -Wait
+          if ($result.ExitCode -ne 0) {
+            Get-Content "$env:LOCALAPPDATA\Oddwave Audio\ARC\Updates\install-error.txt" -ErrorAction SilentlyContinue
+            throw "Baseline setup failed with exit $($result.ExitCode)"
+          }
+          $root = Join-Path $env:LOCALAPPDATA 'Programs\Oddwave Audio\ARC'
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.3') { throw 'Incorrect baseline' }
+          Write-Host 'Verified ARC 0.17.3 installation'
+
+      - name: Download the draft and check exact hashes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST_SHA: ${{ needs.stage.outputs.manifest_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE) { throw 'Download failed' }
+          if ((Get-FileHash 'ARC-0.17.4-Update.exe').Hash -ne $env:UPDATE_SHA) { throw 'Incorrect patch' }
+          if ((Get-FileHash 'ARC-0.17.4-Setup.exe').Hash -ne $env:SETUP_SHA) { throw 'Incorrect installer' }
+          if ((Get-FileHash 'latest.json').Hash -ne $env:MANIFEST_SHA) { throw 'Incorrect manifest' }
+      - name: Verify signature with installed ARC and apply the patch before publishing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:LOCALAPPDATA 'Programs\Oddwave Audio\ARC'
+          $test = @'
+          from pathlib import Path
+          import studio,updates
+          u=studio.UPDATER
+          m=updates.verify(updates.strict_json(Path('latest.json').read_bytes()),updates.config(u.settings))
+          assert m['version']=='0.17.4' and m['url']=='https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.4/ARC-0.17.4-Update.exe'
+          assert updates.verified_setup(Path('ARC-0.17.4-Update.exe'),m)
+          print('Verified 0.17.4 with original client key')
+          '@
+          $test | & "$root\ai\python.exe" -B -X utf8 -
+          if ($LASTEXITCODE) { throw 'Release did not verify' }
+          $result = Start-Process -FilePath "$PWD\ARC-0.17.4-Update.exe" -ArgumentList '/S','/LOCALAI=0','/UPDATE=1' -PassThru -Wait
+          if ($result.ExitCode -ne 0) {
+            Get-Content "$env:LOCALAPPDATA\Oddwave Audio\ARC\Updates\install-error.txt" -ErrorAction SilentlyContinue
+            throw "Patch failed with exit $($result.ExitCode)"
+          }
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.4') { throw 'Incorrect version' }
+          & "$root\ai\python.exe" -B -X utf8 -c "import studio; assert studio.UPDATER.current=='0.17.4' and b'ARC 0.17.4' in studio.PAGE.read_bytes()"
+          if ($LASTEXITCODE) { throw 'Updated runtime failed' }
+  publish:
+    needs: [stage, validate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 6
+    steps:
+      - name: Publish the verified release and check anonymous downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST_SHA: ${{ needs.stage.outputs.manifest_sha }}
+        run: |
+          set -euo pipefail
+          test "$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q '.tagName')" = v0.17.3
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q '.isDraft')" = true
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY"
+          echo "$UPDATE_SHA  ARC-0.17.4-Update.exe" | sha256sum -c -
+          echo "$SETUP_SHA  ARC-0.17.4-Setup.exe" | sha256sum -c -
+          echo "$MANIFEST_SHA  latest.json" | sha256sum -c -
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
+          unset GH_TOKEN
+          for i in {1..15}; do
+            if curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json" -o public.json && cmp -s latest.json public.json; then break; fi
+            sleep 4
+          done
+          cmp latest.json public.json
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/ARC-0.17.4-Update.exe" -o live.exe
+          echo "$UPDATE_SHA  live.exe" | sha256sum -c -
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/ARC-0.17.4-Setup.exe" -o full.exe
+          echo "$SETUP_SHA  full.exe" | sha256sum -c -
+  live:
+    needs: publish
+    uses: ./.github/workflows/test-arc-0173.yml
