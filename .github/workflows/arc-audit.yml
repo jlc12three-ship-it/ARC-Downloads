@@ -30,27 +30,45 @@ jobs:
           Run-Setup 'foundation.exe' '/S /LOCALAI=0'
           Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
           if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
-          Get-Content "$root\ARC-build.json" | Select-Object -First 24
-          Get-ChildItem $root,$root\ai -Force | Format-Table Name,Length
-          Get-ChildItem $root -File -Recurse | Sort-Object Length -Descending | Select-Object -First 20 Name,Length
-          Get-ChildItem $state -Recurse -ErrorAction SilentlyContinue | Select-Object -First 30 FullName
-          Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Get-ItemProperty | Where-Object { $_.DisplayName -like 'ARC*' } | Format-List DisplayName,InstallLocation,DisplayVersion,UninstallString
-          $w = New-Object -ComObject WScript.Shell
-          Get-ChildItem ([Environment]::GetFolderPath('Desktop')),([Environment]::GetFolderPath('Programs')) -Filter '*ARC*.lnk' -Recurse | ForEach-Object { $l=$w.CreateShortcut($_.FullName); Write-Host $_.FullName $l.TargetPath $l.Arguments $l.WorkingDirectory }
-          $inventory=@'
-          import ast, pathlib, sys, re
-          base=pathlib.Path(sys.argv[1])
-          for p in list(base.glob('*.py*'))+list((base/'ai').glob('*.py*')):
-              if p.suffix not in ('.py','.pyw'): continue
-              src=p.read_text(encoding='utf-8-sig')
-              tree=ast.parse(src)
-              paths=sorted(set(v.value for v in ast.walk(tree) if isinstance(v,ast.Constant) and isinstance(v.value,str) and len(v.value)<110 and re.search(r'(?i)(appdata|\.log|\.json|\.gguf|\.db|\.sqlite|\.exe|\.txt|\.bin|\.arc|\.bat|\.cmd|oddwave|^--|^/(api|updates)|^https?://[^?]+$|localstorage)',v.value)))
-              print(p.name, 'paths / options:', paths[:70])
-              print('imports',sorted(set(x.names[0].name if isinstance(x,ast.Import) else x.module or '' for x in ast.walk(tree) if isinstance(x,(ast.Import,ast.ImportFrom)))))
-              print('functions',[x.name for x in ast.walk(tree) if isinstance(x,(ast.ClassDef,ast.FunctionDef))][:120])
+          Get-Content "$root\UPDATE-CHANNEL.txt"
+          Get-Content "$root\START-HERE.txt" | Select-String -Pattern 'data|memory|model|preferences|install|save|folder|local|access|license|edge|port' | Select-Object -First 38
+          Get-Content "$root\ai\weights.json"
+          Get-ChildItem $state -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
+          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -eq 'ARC' } | Format-List *
+          $test=@'
+          import sys, pathlib, json, ast, re
+          import studio,updates,inspect
+          root=pathlib.Path(sys.argv[1])
+          for mod in [studio,updates]:
+              print('paths',[(k,str(v)) for k,v in vars(mod).items() if isinstance(v,pathlib.Path)])
+              for k in ('verify','config','handoff','_helper','start','desktop_server','install','version','verified_setup'):
+                  f=getattr(mod,k,None)
+                  if f:print(k,inspect.signature(f))
+              tree=ast.parse(inspect.getsource(mod))
+              for item in ast.walk(tree):
+                  if isinstance(item,ast.FunctionDef) and item.name in ['_helper','start','desktop_server','can_install','config','verify','__init__','_check','do_GET']:
+                      print(item.name,sorted({x.value for x in ast.walk(item) if isinstance(x,ast.Constant) and isinstance(x.value,str) and len(x.value)<90})[:50])
+                      print('calls',[ast.unparse(x.func) for x in ast.walk(item) if isinstance(x,ast.Call)][:55])
+          print('updater paths',[(k,str(v)) for k,v in vars(studio.UPDATER).items() if isinstance(v,pathlib.Path)])
+          print('channel', updates.config(studio.UPDATER.settings).get('feed'))
+          print('version references')
+          for p in list(root.glob('*.html'))+list((root/'ai').glob('*.py')):
+              s=p.read_text(encoding='utf8')
+              print(p.name,s.count('0.17.6'),sorted(set(re.findall(r'(?i)0\.17\.\d+',s)))[:12])
+              if p.name=='ARC.html':
+                  print('storage',re.findall(r'localStorage\.[a-zA-Z]+\((.{1,70}?)\)',s)[:20])
+                  print('ui keys',sorted(set(re.findall(r"""['"]((?:arc|oddwave)[\w\.\-:]{2,65})['"]""",s,re.I)))[:60])
+          print('model sizes',studio.sizes() if not inspect.signature(studio.sizes).parameters else 'see weights')
+          print('state folders',[(k,str(v)) for k,v in vars(studio).items() if isinstance(v,str) and k.isupper() and ('\\' in v or 'AppData' in v)])
+          print('manifest keys',json.loads((root/'ARC-build.json').read_text()).keys())
           '@
-          $inventory | python - $root
-          if ($LASTEXITCODE) { throw 'Inventory failed' }
+          $test | & "$root\ai\python.exe" -B -X utf8 - $root
+          if ($LASTEXITCODE) { throw 'runtime checks failed' }
+          $p=Start-Process -FilePath "$root\ARC.exe" -PassThru -WorkingDirectory $root
+          Start-Sleep 5
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'ARC.exe','pythonw.exe','msedge.exe' -and $_.CommandLine -notmatch ' --type=' } | ForEach-Object { Write-Host $_.Name ($_.CommandLine -replace '(token|session)=[^ ]+','REDACTED') }
+          Get-ChildItem $state -Recurse | ForEach-Object { Write-Host $_.Name }
+          Get-ChildItem $root -Filter '*.json' -Recurse | Where-Object { $_.FullName -notmatch 'Lib' } | ForEach-Object { Write-Host $_.FullName }
   single:
     runs-on: windows-latest
     timeout-minutes: 5
@@ -70,6 +88,8 @@ jobs:
               Write-Host "$exe exit $($p.ExitCode)"
               if ($p.ExitCode) { throw 'Setup failed' }
           }
-          Run-Setup 'baseline.exe' '/S /LOCALAI=0'
+          try { Run-Setup 'baseline.exe' '/S /LOCALAI=0' } finally {
+            Get-ChildItem $state -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName; if ($_.Name -like '*.txt') {Get-Content $_.FullName -TotalCount 15} }
+          }
           Get-Content "$root\ARC-build.json" -TotalCount 5
           if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Fresh install failed' }
