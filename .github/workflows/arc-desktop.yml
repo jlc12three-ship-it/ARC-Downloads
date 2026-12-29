@@ -547,7 +547,7 @@ jobs:
           if ((Get-Item 'out\ARC-0.18.0-Update.exe').Length -gt 9000000){throw 'Unexpected runtime or model in patch'}
           Get-FileHash out\*.exe | Format-List
           
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: arc-windows
           path: out/*.exe
@@ -558,7 +558,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: arc-windows
           path: out
@@ -645,7 +645,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: arc-windows
           path: out
@@ -766,7 +766,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: arc-windows
           path: out
@@ -814,14 +814,33 @@ jobs:
           }
           $install=Find-Element 'Install ARC'
           if(!$install -or !(Find-Element 'Browse') -or !(Find-Element 'Desktop shortcut') -or !(Find-Element 'ARC Play VST3')){throw 'Missing setup controls'}
-          $btn=New-Object System.Windows.Automation.AndCondition([System.Windows.Automation.Condition[]]@(
-            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,'Install ARC')),
-            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button))
-          ))
-          $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$btn).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Text;
+          using System.Runtime.InteropServices;
+          public static class Controls {
+            public delegate bool EnumProc(IntPtr h, IntPtr p);
+            [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, EnumProc proc, IntPtr p);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder text,int n);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,StringBuilder s);
+            [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,int m,IntPtr w,IntPtr l);
+            public static bool Click(IntPtr window,string label){
+              bool ok=false;
+              EnumChildWindows(window,(h,p)=>{
+                var c=new StringBuilder(256);GetClassName(h,c,256);
+                var s=new StringBuilder(256);SendMessage(h,13,(IntPtr)256,s);
+                if(s.ToString()==label && c.ToString().ToUpperInvariant().Contains("BUTTON")){
+                  ok=PostMessage(h,0xF5,IntPtr.Zero,IntPtr.Zero);return false;
+                }
+                return true;
+              },IntPtr.Zero);return ok;
+            }
+          }
+          '@
+          if(![Controls]::Click($p.MainWindowHandle,'Install ARC')){ throw 'Install button unavailable' }
           Wait-For { $null -ne (Find-Element 'Launch ARC') }
           Assert-Ready '0.18.0'
-          (Find-Element 'Launch ARC').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+          if(![Controls]::Click($p.MainWindowHandle,'Launch ARC')){ throw 'Launch button unavailable' }
           Wait-For { (Test-Path $log) -and (Select-String 'Studio ready' $log -Quiet) }
           Confirm-Launch
           Get-Content $log -Tail 8
