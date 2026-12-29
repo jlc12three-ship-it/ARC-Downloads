@@ -1,0 +1,85 @@
+name: ARC 0.17.3 Windows update test
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/test-arc-0173.yml']
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install pinned ARC 0.17.3 on clean Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = Join-Path $PWD 'ARC-0.17.3-Setup.exe'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.3/ARC-0.17.3-Setup.exe'
+          curl.exe --fail --location --retry 3 --output $file $uri
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $file).Hash -ne '96d0499c6118ef40b80818d7b15bb2bdc061250922dad18d64f6f7468476218f') { throw 'Unexpected baseline installer' }
+          python -c "from pathlib import Path; f=Path('ARC-0.17.3-Setup.exe').read_bytes(); Path('foundation.exe').write_bytes(f.split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_BEGIN',1)[1].split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_END',1)[0])"
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath 'foundation.exe').Hash -ne '2ec4f3be7e4e19bb626ece437517f13a868f3f90d44d7c06b94ccb90dd136634') { throw 'Unexpected foundation' }
+          $install = Start-Process -FilePath "$PWD\foundation.exe" -ArgumentList '/S','/LOCALAI=0' -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw "Foundation failed with exit $($install.ExitCode)" }
+          $result = Start-Process -FilePath $file -ArgumentList '/S','/LOCALAI=0','/UPDATE=1' -PassThru -Wait
+          if ($result.ExitCode -ne 0) {
+            Get-Content "$env:LOCALAPPDATA\Oddwave Audio\ARC\Updates\install-error.txt" -ErrorAction SilentlyContinue
+            throw "Baseline setup failed with exit $($result.ExitCode)"
+          }
+          $root = Join-Path $env:LOCALAPPDATA 'Programs\Oddwave Audio\ARC'
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.3') { throw 'Incorrect baseline' }
+          Write-Host 'Verified ARC 0.17.3 installation'
+      - name: Check public feed through installed ARC and apply test update if published
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:LOCALAPPDATA 'Programs\Oddwave Audio\ARC'
+          $state = Join-Path $env:LOCALAPPDATA 'Oddwave Audio\ARC\Updates'
+          $marker = Join-Path $root 'test-project.arc.json'
+          Set-Content -LiteralPath $marker -Value 'sample session' -NoNewline
+          $before = (Get-FileHash -LiteralPath "$root\ai\pythonw.exe").Hash
+          $test = @'
+          import studio,updates,json,time
+          u=studio.UPDATER
+          assert u.current=='0.17.3', u.current
+          c=updates.config(u.settings)
+          assert c and c['feed']=='https://github.com/jlc12three-ship-it/ARC-Downloads/releases/latest/download/latest.json'
+          def wait(s):
+              end=time.monotonic()+150
+              while u.status()['state']==s and time.monotonic()<end:time.sleep(.2)
+              print(u.status(),flush=True)
+          u.check()
+          wait('checking')
+          if u.status()['state']=='current':
+              with updates.fetch(c['feed']) as r: m=updates.verify(updates.strict_json(r.read(65537)),c)
+              assert m['version']=='0.17.3',m
+              print('Public 0.17.3 manifest and signature verified')
+          else:
+              assert u.status()['state']=='available' and u.status()['version']=='0.17.4',u.status()
+              u.download()
+              wait('downloading')
+              assert u.status()['state']=='ready' and updates.verified_setup(u.path(u.manifest),u.manifest)
+              print('Triggering Windows installation and restart')
+              assert u.install()['state']=='installing'
+          '@
+          $test | & "$root\ai\python.exe" -B -X utf8 -
+          if ($LASTEXITCODE) { throw 'Installed updater check failed' }
+          $log = Join-Path $state 'last-update.txt'
+          if (Test-Path "$state\ARC-0.17.4-*-Setup.exe") {
+            for ($i=0; $i -lt 90 -and !(Test-Path $log); $i++) { Start-Sleep -Seconds 1 }
+            if (!(Test-Path $log)) { throw 'No install result' }
+            Get-Content $log
+            if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.4') { throw 'Incorrect updated version' }
+            if ((Get-Content -LiteralPath $marker -Raw) -ne 'sample session' -or (Get-FileHash "$root\ai\pythonw.exe").Hash -ne $before) { throw 'Session or runtime changed' }
+            for ($i=0; $i -lt 30; $i++) {
+              try { $page = Invoke-WebRequest -Uri 'http://127.0.0.1:49836/' -TimeoutSec 3; if ($page.Content -match 'ARC 0\.17\.4') { break } } catch {}
+              Start-Sleep -Seconds 1
+            }
+            if (!$page -or $page.Content -notmatch 'ARC 0\.17\.4') { throw 'Relaunched app unavailable' }
+            & "$root\ai\python.exe" -B -X utf8 -c "import studio; u=studio.UPDATER; u._check(); print(u.status()); assert u.current=='0.17.4' and u.status()['state']=='current'"
+            if ($LASTEXITCODE) { throw 'Update would repeat' }
+            Write-Host 'PASS 0.17.3 -> 0.17.4 via live channel, Windows restart, session, runtime and no repeat offer'
+          } elseif ($env:GITHUB_EVENT_NAME -ne 'push' -or $env:GITHUB_WORKFLOW -ne 'ARC 0.17.3 Windows update test') { throw 'Expected 0.17.4 on stable' }
