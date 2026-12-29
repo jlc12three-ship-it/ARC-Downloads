@@ -1,111 +1,73 @@
-name: ARC distribution audit
+name: ARC client environment check
 on:
   push:
     branches: ['qa/arc-desktop-reset']
     paths: ['.github/workflows/arc-audit.yml']
 permissions:
+  actions: read
   contents: read
 jobs:
-  inventory:
+  client:
     runs-on: windows-latest
-    timeout-minutes: 6
+    timeout-minutes: 9
     steps:
-      - name: Inventory official 0.17.6 distribution on a disposable runner
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52491162592
+          name: arc-windows
+          path: out
+      - name: Start without external development tools on PATH
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Setup.exe'
-          curl.exe -fsSL --retry 3 -o baseline.exe $uri
-          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '722001229e9be12a1968b4779180859a7ba810e82d9ddba284ac126623fa9eff') { throw 'Baseline failed verification' }
-          $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          $ErrorActionPreference='Stop'
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
-          function Run-Setup ($exe, $arguments) {
-              $p = Start-Process -FilePath "$pwd\$exe" -ArgumentList $arguments -PassThru
-              if (!$p.WaitForExit(75000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; throw "Setup did not exit" }
-              Write-Host "$exe exit $($p.ExitCode)"
-              if ($p.ExitCode) { throw 'Setup failed' }
+          $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
+          $setup="$pwd\out\ARC-0.18.0-Setup.exe"
+          $delta="$pwd\out\ARC-0.18.0-Update.exe"
+          $log="$state\Logs\Desktop.log"
+          function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
+            $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
+            if (!$p.WaitForExit(90000)){if(Test-Path $log){Get-Content $log -Tail 22};throw "Timed out: $exe $opts"}
+            if ($p.ExitCode -ne $want){if(Test-Path $log){Get-Content $log -Tail 14};throw "$exe $opts returned $($p.ExitCode), expected $want"}
           }
-          python -c "from pathlib import Path; f=Path('baseline.exe').read_bytes(); Path('foundation.exe').write_bytes(f.split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_BEGIN',1)[1].split(b'ARC_BOOTSTRAP_PAYLOAD_BaseSetup_END',1)[0])"
-          if ($LASTEXITCODE -or (Get-FileHash foundation.exe).Hash -ne '2ec4f3be7e4e19bb626ece437517f13a868f3f90d44d7c06b94ccb90dd136634') { throw 'Unexpected foundation' }
-          Run-Setup 'foundation.exe' '/S /LOCALAI=0'
-          Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
-          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
-          @'
-          # Windows session activation. Keep the local studio URL in memory only.
-          import ctypes as ct, os, subprocess, threading, pathlib, contextlib
-          from ctypes import wintypes as wt
-          def observe(service, session):
-              if os.name!='nt':return
-              kernel=ct.WinDLL('kernel32',use_last_error=True)
-              create=kernel.CreateEventW
-              create.argtypes=[ct.c_void_p,wt.BOOL,wt.BOOL,wt.LPCWSTR]
-              create.restype=wt.HANDLE
-              wait=kernel.WaitForSingleObject
-              wait.argtypes=[wt.HANDLE,wt.DWORD]
-              wait.restype=wt.DWORD
-              close=kernel.CloseHandle
-              close.argtypes=[wt.HANDLE]
-              event=create(None,False,False,'Local\\Oddworks.ARC.Open.'+str(service.server_port))
-              if not event:return
-              uri='http://'+service.host+'/#arc='+session
-              def listen():
-                  try:
-                      while wait(event,0xffffffff)==0:
-                          with contextlib.suppress(OSError):
-                              for env,path in [('ProgramFiles(x86)','Microsoft/Edge/Application/msedge.exe'),('ProgramFiles','Microsoft/Edge/Application/msedge.exe'),('ProgramFiles','Google/Chrome/Application/chrome.exe'),('LOCALAPPDATA','Google/Chrome/Application/chrome.exe')]:
-                                  app=pathlib.Path(os.environ.get(env,'C:/Program Files'))/path
-                                  if app.is_file():
-                                      subprocess.Popen([str(app),'--window-size=1440,900','--app='+uri],creationflags=subprocess.CREATE_NO_WINDOW)
-                                      break
-                              else:os.startfile(uri)
-                  finally:close(event)
-              threading.Thread(target=listen,daemon=True).start()
-          
-          '@ | Set-Content -Encoding utf8NoBOM arc_window.py
-          $pack=@'
-          from pathlib import Path
-          import hashlib,sys,zipfile,os,json
-          base=Path(sys.argv[1]); state=Path(sys.argv[2])
-          def digest(data):return hashlib.sha256(data).hexdigest()
-          files={p.relative_to(base).as_posix():p for p in base.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix.lower()!='.pyc' and p.name!='Uninstall.exe'}
-          files['@vst']=Path(os.environ['LOCALAPPDATA'])/'Programs/Common/VST3/ARC Play.vst3/Contents/x86_64-win/ARC Play.vst3'
-          files['@channel']=state/'Updates/update-channel.json'
-          assert digest(files['@channel'].read_bytes())=='4306b806980ace52e828971d16b6a552e2233e89b582b481b8a49f16b4aa2f14'
-          import ast
-          module=files['ai/studio.py'].read_text(encoding='utf-8-sig')
-          tree=ast.parse(module)
-          entry=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='start')
-          binding=next(n for n in ast.walk(entry) if isinstance(n,ast.Assign) and isinstance(n.value,ast.Call) and isinstance(n.value.func,ast.Name) and n.value.func.id=='desktop_server')
-          assert len(binding.targets)==1 and isinstance(binding.targets[0],ast.Name)
-          lines=module.splitlines(keepends=True)
-          lines.insert(binding.end_lineno,' '*binding.col_offset+'import arc_window; arc_window.observe('+binding.targets[0].id+', TOKEN)\n')
-          module=''.join(lines)
-          compile(module,'studio.py','exec')
-          Path('studio.py').write_text(module,encoding='utf8')
-          files['ai/studio.py']=Path('studio.py')
-          files['ai/arc_window.py']=Path('arc_window.py')
-          print('Desktop lifecycle adapter compiled')
-          '@
-          $pack | python - $root $state
-          if ($LASTEXITCODE) {throw 'Invalid desktop adapter'}
-          Copy-Item .\studio.py "$root\ai\studio.py" -Force
-          Copy-Item .\arc_window.py "$root\ai\arc_window.py"
-          $app=Start-Process "$root\ARC.exe" -WorkingDirectory $root -PassThru
-          Start-Sleep 9
-          $engine=Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | Select-Object -First 1
-          if(!$engine){throw "Missing studio process"}
-          $proc=Get-Process -Id $engine.ProcessId
-          $edge=Get-Process -Name msedge -ErrorAction SilentlyContinue|Where-Object {$_.MainWindowHandle -ne 0}
-          Write-Host 'Visible Edge processes:' $edge.Count
-          foreach($window in $edge){Write-Host 'Window close requested' $window.CloseMainWindow()}
-          Start-Sleep 6
-          Write-Host 'Studio still active six seconds after window close:' (!$proc.HasExited)
-          Write-Host 'Windows still open:' ((Get-Process -Name msedge -ErrorAction SilentlyContinue|Where-Object {$_.MainWindowHandle -ne 0}).Count)
-          $port=(Get-Content "$state\Updates\desktop-port.txt" -Raw).Trim()
-          $event=[System.Threading.EventWaitHandle]::OpenExisting("Local\Oddworks.ARC.Open.$port")
-          if (!$event.Set()) {throw 'Missing studio activation signal'}
-          Start-Sleep 6
-          $edge=Get-Process -Name msedge -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -ne 0}
-          Write-Host 'Reopened windows' $edge.Count
-          if(!$edge -or $proc.HasExited){throw 'Window was not restored'}
-          Write-Host 'PASS reopen via the same local process'
+          function Assert-Ready([string]$version){
+            if ((Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne $version) {throw 'Installation marker mismatch'}
+            if ((Get-ItemProperty $reg).DisplayVersion -ne $version) {throw 'Windows uninstall entry mismatch'}
+          }
+          function Confirm-Launch(){
+            $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
+            $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
+            if ($page.Content -notmatch 'ARC 0\.18\.0'){ throw 'Studio endpoint missing' }
+            Write-Host "Verified desktop server on port $port"
+          }
+          function Stop-TestSession(){
+            # Disposable runner only. Do not terminate browsers belonging to other workloads.
+            Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | ForEach-Object { $engine=Get-Process -Id $_.ProcessId; Stop-Process -Id $_.ProcessId -Force; if(!$engine.WaitForExit(15000)){throw 'Test engine did not close'} }
+            Start-Sleep -Seconds 2
+          }
+          function Wait-For([scriptblock]$test){
+            for($j=0;$j -lt 90;$j++){if(&$test){return};Start-Sleep -Milliseconds 500}
+            if(Test-Path $log){Get-Content $log -Tail 15};throw "Timed out: $test"
+          }
+          $root="$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
+          if ((Get-FileHash $setup).Hash -ne '5D745EA3C4B3478D695F120E603A3CF26202F8421FBBFA0E2CF3E96724BC82CA'){throw 'Setup digest mismatch'}
+          $env:Path="$env:SystemRoot\system32;$env:SystemRoot"
+          if(Get-Command python,git,node,ffmpeg,dotnet -ErrorAction SilentlyContinue) { throw 'Unexpected external tools' }
+          $launch="$root\ARC Launcher.exe"
+          Invoke-App $setup '/S /NOVST /LOCALAI=0'
+          if(Test-Path "$env:LOCALAPPDATA\Programs\Common\VST3\ARC Play.vst3\Contents\x86_64-win\ARC Play.vst3"){throw 'Unexpected plug-in installation'}
+          Assert-Ready '0.18.0'
+          Invoke-App $launch '/S /verify'
+          Invoke-App $launch '/S /offline'
+          Confirm-Launch
+          Start-Sleep 4
+          $windows=Get-Process -Name msedge -ErrorAction SilentlyContinue|Where-Object {$_.MainWindowHandle -ne 0}
+          if(!$windows){throw 'No visible ARC window'}
+          foreach($window in $windows){$null=$window.CloseMainWindow()}
+          $engine=Get-Process pythonw|Where-Object {$_.Path -eq "$root\ai\pythonw.exe"}|Select-Object -First 1
+          if($engine -and !$engine.WaitForExit(220000)){throw 'Engine idle timeout failed'}
+          Write-Host 'Normal engine shutdown after closing the window'
+          Invoke-App $launch '/S /offline'
+          Confirm-Launch
+          Write-Host 'PASS reduced PATH, no optional plugin, offline launch, graceful engine shutdown and relaunch'
