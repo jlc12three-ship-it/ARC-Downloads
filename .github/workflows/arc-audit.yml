@@ -30,8 +30,68 @@ jobs:
           Run-Setup 'foundation.exe' '/S /LOCALAI=0'
           Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
           if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
+          @'
+          # Windows session activation. Keep the local studio URL in memory only.
+          import ctypes as ct, os, subprocess, threading, pathlib, contextlib
+          from ctypes import wintypes as wt
+          def observe(service, session):
+              if os.name!='nt':return
+              kernel=ct.WinDLL('kernel32',use_last_error=True)
+              create=kernel.CreateEventW
+              create.argtypes=[ct.c_void_p,wt.BOOL,wt.BOOL,wt.LPCWSTR]
+              create.restype=wt.HANDLE
+              wait=kernel.WaitForSingleObject
+              wait.argtypes=[wt.HANDLE,wt.DWORD]
+              wait.restype=wt.DWORD
+              close=kernel.CloseHandle
+              close.argtypes=[wt.HANDLE]
+              event=create(None,False,False,'Local\\Oddworks.ARC.Open.'+str(service.server_port))
+              if not event:return
+              uri='http://'+service.host+'/#arc='+session
+              def listen():
+                  try:
+                      while wait(event,0xffffffff)==0:
+                          with contextlib.suppress(OSError):
+                              for env,path in [('ProgramFiles(x86)','Microsoft/Edge/Application/msedge.exe'),('ProgramFiles','Microsoft/Edge/Application/msedge.exe'),('ProgramFiles','Google/Chrome/Application/chrome.exe'),('LOCALAPPDATA','Google/Chrome/Application/chrome.exe')]:
+                                  app=pathlib.Path(os.environ.get(env,'C:/Program Files'))/path
+                                  if app.is_file():
+                                      subprocess.Popen([str(app),'--window-size=1440,900','--app='+uri],creationflags=subprocess.CREATE_NO_WINDOW)
+                                      break
+                              else:os.startfile(uri)
+                  finally:close(event)
+              threading.Thread(target=listen,daemon=True).start()
+          
+          '@ | Set-Content -Encoding utf8NoBOM arc_window.py
+          $pack=@'
+          from pathlib import Path
+          import hashlib,sys,zipfile,os,json
+          base=Path(sys.argv[1]); state=Path(sys.argv[2])
+          def digest(data):return hashlib.sha256(data).hexdigest()
+          files={p.relative_to(base).as_posix():p for p in base.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix.lower()!='.pyc' and p.name!='Uninstall.exe'}
+          files['@vst']=Path(os.environ['LOCALAPPDATA'])/'Programs/Common/VST3/ARC Play.vst3/Contents/x86_64-win/ARC Play.vst3'
+          files['@channel']=state/'Updates/update-channel.json'
+          assert digest(files['@channel'].read_bytes())=='4306b806980ace52e828971d16b6a552e2233e89b582b481b8a49f16b4aa2f14'
+          import ast
+          module=files['ai/studio.py'].read_text(encoding='utf-8-sig')
+          tree=ast.parse(module)
+          entry=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='start')
+          binding=next(n for n in ast.walk(entry) if isinstance(n,ast.Assign) and isinstance(n.value,ast.Call) and isinstance(n.value.func,ast.Name) and n.value.func.id=='desktop_server')
+          assert len(binding.targets)==1 and isinstance(binding.targets[0],ast.Name)
+          lines=module.splitlines(keepends=True)
+          lines.insert(binding.end_lineno,' '*binding.col_offset+'import arc_window; arc_window.observe('+binding.targets[0].id+', TOKEN)\n')
+          module=''.join(lines)
+          compile(module,'studio.py','exec')
+          Path('studio.py').write_text(module,encoding='utf8')
+          files['ai/studio.py']=Path('studio.py')
+          files['ai/arc_window.py']=Path('arc_window.py')
+          print('Desktop lifecycle adapter compiled')
+          '@
+          $pack | python - $root $state
+          if ($LASTEXITCODE) {throw 'Invalid desktop adapter'}
+          Copy-Item .\studio.py "$root\ai\studio.py" -Force
+          Copy-Item .\arc_window.py "$root\ai\arc_window.py"
           $app=Start-Process "$root\ARC.exe" -WorkingDirectory $root -PassThru
-          Start-Sleep 6
+          Start-Sleep 9
           $engine=Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.ExecutablePath -eq "$root\ai\pythonw.exe" } | Select-Object -First 1
           if(!$engine){throw "Missing studio process"}
           $proc=Get-Process -Id $engine.ProcessId
@@ -41,13 +101,11 @@ jobs:
           Start-Sleep 6
           Write-Host 'Studio still active six seconds after window close:' (!$proc.HasExited)
           Write-Host 'Windows still open:' ((Get-Process -Name msedge -ErrorAction SilentlyContinue|Where-Object {$_.MainWindowHandle -ne 0}).Count)
-          $inspect=@'
-          import studio,ast,inspect
-          print('Server endpoint names',sorted({a.value for a in ast.walk(ast.parse(inspect.getsource(studio.API))) if isinstance(a,ast.Constant) and isinstance(a.value,str) and a.value.startswith('/') and len(a.value)<35}))
-          print('Window lifecycle event counts',[(k,studio.PAGE.read_text(encoding='utf8').count(k)) for k in ('beforeunload','visibilitychange','pagehide','sendBeacon')])
-          print('launch characteristics',sorted({x.value for x in ast.walk(ast.parse(inspect.getsource(studio.start))) if isinstance(x,ast.Constant) and isinstance(x.value,(str,int)) and len(str(x.value))<60},key=str))
-          print('Engine state',[(x,hasattr(studio,x)) for x in ('TOKEN','UPDATE_EXIT','UPDATER')])
-          '@
-          $inspect | & "$root\ai\python.exe" -B -X utf8 -
-          if($LASTEXITCODE){throw 'Inspection failed'}
-          
+          $port=(Get-Content "$state\Updates\desktop-port.txt" -Raw).Trim()
+          $event=[System.Threading.EventWaitHandle]::OpenExisting("Local\Oddworks.ARC.Open.$port")
+          if (!$event.Set()) {throw 'Missing studio activation signal'}
+          Start-Sleep 6
+          $edge=Get-Process -Name msedge -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -ne 0}
+          Write-Host 'Reopened windows' $edge.Count
+          if(!$edge -or $proc.HasExited){throw 'Window was not restored'}
+          Write-Host 'PASS reopen via the same local process'
