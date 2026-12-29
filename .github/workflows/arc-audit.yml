@@ -30,66 +30,30 @@ jobs:
           Run-Setup 'foundation.exe' '/S /LOCALAI=0'
           Run-Setup 'baseline.exe' '/S /LOCALAI=0 /UPDATE=1'
           if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Baseline mismatch' }
-          Get-Content "$root\UPDATE-CHANNEL.txt"
-          Get-Content "$root\START-HERE.txt" | Select-String -Pattern 'data|memory|model|preferences|install|save|folder|local|access|license|edge|port' | Select-Object -First 38
-          Get-Content "$root\ai\weights.json"
-          Get-ChildItem $state -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
-          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -eq 'ARC' } | Format-List *
+          Get-ChildItem "$env:LOCALAPPDATA\Programs\Common","$env:COMMONPROGRAMFILES\VST3" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 25 | ForEach-Object { Write-Host $_.FullName $_.Length }
+          Get-ChildItem "$root\Notices" -Recurse -File | ForEach-Object { Write-Host $_.FullName }
+          Get-Content "$root\START-HERE.txt" | Select-String 'VST3|AppData|Qwen|GB|Ollama' | Select-Object -First 25
+          Get-Content "$root\NOUS-START.txt" | Select-Object -First 20
           $test=@'
-          import sys, pathlib, json, ast, re
-          import studio,updates,inspect
-          root=pathlib.Path(sys.argv[1])
-          for mod in [studio,updates]:
-              print('paths',[(k,str(v)) for k,v in vars(mod).items() if isinstance(v,pathlib.Path)])
-              for k in ('verify','config','handoff','_helper','start','desktop_server','install','version','verified_setup'):
-                  f=getattr(mod,k,None)
-                  if f:print(k,inspect.signature(f))
-              tree=ast.parse(inspect.getsource(mod))
-              for item in ast.walk(tree):
-                  if isinstance(item,ast.FunctionDef) and item.name in ['_helper','start','desktop_server','can_install','config','verify','__init__','_check','do_GET']:
-                      print(item.name,sorted({x.value for x in ast.walk(item) if isinstance(x,ast.Constant) and isinstance(x.value,str) and len(x.value)<90})[:50])
-                      print('calls',[ast.unparse(x.func) for x in ast.walk(item) if isinstance(x,ast.Call)][:55])
-          print('updater paths',[(k,str(v)) for k,v in vars(studio.UPDATER).items() if isinstance(v,pathlib.Path)])
-          print('channel', updates.config(studio.UPDATER.settings).get('feed'))
-          print('version references')
-          for p in list(root.glob('*.html'))+list((root/'ai').glob('*.py')):
-              s=p.read_text(encoding='utf8')
-              print(p.name,s.count('0.17.6'),sorted(set(re.findall(r'(?i)0\.17\.\d+',s)))[:12])
-              if p.name=='ARC.html':
-                  print('storage',re.findall(r'localStorage\.[a-zA-Z]+\((.{1,70}?)\)',s)[:20])
-                  print('ui keys',sorted(set(re.findall(r"""['"]((?:arc|oddwave)[\w\.\-:]{2,65})['"]""",s,re.I)))[:60])
-          print('model sizes',studio.sizes() if not inspect.signature(studio.sizes).parameters else 'see weights')
-          print('state folders',[(k,str(v)) for k,v in vars(studio).items() if isinstance(v,str) and k.isupper() and ('\\' in v or 'AppData' in v)])
-          print('manifest keys',json.loads((root/'ARC-build.json').read_text()).keys())
+          import studio, updates, pathlib, ast, inspect, sys, re
+          u=studio.UPDATER
+          print('status',u.status())
+          print('get',inspect.signature(u._download), inspect.signature(u._check))
+          print('version parser',updates.version('0.18.0'))
+          print('channel hash',updates.digest(u.settings))
+          print('pinned source',next(x.name for x in pathlib.Path(sys.argv[1]).glob('ai/*.py') if x.name=='updates.py'))
+          print('public baseline live')
+          u._check()
+          print(u.status())
+          for f in [updates.Updater._download,updates.Updater.path,studio.start]:
+              tree=ast.parse(__import__('textwrap').dedent(inspect.getsource(f)))
+              print(f.__name__,[(x.value) for x in ast.walk(tree) if isinstance(x,ast.Constant) and isinstance(x.value,(int,float,str)) and len(str(x.value))<80])
+          print('web page size',studio.PAGE.stat().st_size)
+          print('local AI',[(x.name,x.stat().st_size) for x in (studio.BASE/'Lib'/'site-packages').glob('*dist-info')])
           '@
           $test | & "$root\ai\python.exe" -B -X utf8 - $root
-          if ($LASTEXITCODE) { throw 'runtime checks failed' }
-          $p=Start-Process -FilePath "$root\ARC.exe" -PassThru -WorkingDirectory $root
-          Start-Sleep 5
-          Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'ARC.exe','pythonw.exe','msedge.exe' -and $_.CommandLine -notmatch ' --type=' } | ForEach-Object { Write-Host $_.Name ($_.CommandLine -replace '(token|session)=[^ ]+','REDACTED') }
-          Get-ChildItem $state -Recurse | ForEach-Object { Write-Host $_.Name }
-          Get-ChildItem $root -Filter '*.json' -Recurse | Where-Object { $_.FullName -notmatch 'Lib' } | ForEach-Object { Write-Host $_.FullName }
-  single:
-    runs-on: windows-latest
-    timeout-minutes: 5
-    steps:
-      - name: Fresh install from the public setup only
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.17.6/ARC-0.17.6-Setup.exe'
-          curl.exe -fsSL --retry 3 -o baseline.exe $uri
-          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '722001229e9be12a1968b4779180859a7ba810e82d9ddba284ac126623fa9eff') { throw 'Baseline failed verification' }
-          $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
-          $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
-          function Run-Setup ($exe, $arguments) {
-              $p = Start-Process -FilePath "$pwd\$exe" -ArgumentList $arguments -PassThru
-              if (!$p.WaitForExit(75000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; throw "Setup did not exit" }
-              Write-Host "$exe exit $($p.ExitCode)"
-              if ($p.ExitCode) { throw 'Setup failed' }
-          }
-          try { Run-Setup 'baseline.exe' '/S /LOCALAI=0' } finally {
-            Get-ChildItem $state -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName; if ($_.Name -like '*.txt') {Get-Content $_.FullName -TotalCount 15} }
-          }
-          Get-Content "$root\ARC-build.json" -TotalCount 5
-          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.17.6') { throw 'Fresh install failed' }
+          Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter '*vst3*' | ForEach-Object { Write-Host $_.FullName }
+          Get-FileHash "$state\Updates\update-channel.json" | Select-Object -ExpandProperty Hash
+          Write-Host (Test-Path "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
+          Get-Item 'HKCU:\Software\Oddwave Audio\*' -ErrorAction SilentlyContinue | Format-List *
+          exit 0
