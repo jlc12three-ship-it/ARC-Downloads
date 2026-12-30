@@ -113,12 +113,24 @@ jobs:
               throw new InvalidOperationException("Save and close ARC. Its local engine can take three minutes to finish. Retry once it stops.");
            }
            static void Link(string path,string file){
+             for(int attempt=0;;attempt++){
+               try{WriteLink(path,file);return;}
+               catch(COMException){if(attempt>=4)throw;}
+               catch(IOException e){int code=e.HResult&65535;if(attempt>=4||(code!=32&&code!=33))throw;}
+               Log("Retrying busy shortcut "+Path.GetFileName(path));Thread.Sleep(150<<attempt);
+             }
+           }
+           static void WriteLink(string path,string file){
              Directory.CreateDirectory(Path.GetDirectoryName(path));
              dynamic w=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
              if(File.Exists(path)){
                 dynamic old=w.CreateShortcut(path);string t=old.TargetPath;
                 if(!String.Equals(Path.GetDirectoryName(t),Root,StringComparison.OrdinalIgnoreCase))return;
                 if(file==null){File.Delete(path);return;}
+                // Preserve valid shortcuts even when Explorer has them open.
+                if(String.Equals(t,R(file),StringComparison.OrdinalIgnoreCase)&&
+                   String.Equals((string)old.WorkingDirectory,Root,StringComparison.OrdinalIgnoreCase)&&
+                   String.Equals(((string)old.IconLocation??"").Replace(", ",","),R("ARC.exe")+",0",StringComparison.OrdinalIgnoreCase))return;
              }
              if(file==null)return;
              dynamic l=w.CreateShortcut(path);l.TargetPath=R(file);l.WorkingDirectory=Root;l.IconLocation=R("ARC.exe")+",0";l.Save();
@@ -1415,6 +1427,13 @@ jobs:
           Confirm-Launch
           if((Get-Content "$state\Updates\desktop-port.txt" -Raw) -ne $port){throw 'Browser storage origin changed'}
           Stop-TestSession
+          $unchanged=(Get-Item $lnk).LastWriteTimeUtc
+          $lockLink=[IO.File]::Open($lnk,'Open','Read','Read')
+          try {
+            Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
+            if((Get-Item $lnk).LastWriteTimeUtc -ne $unchanged){throw 'Windows shortcut was rewritten'}
+          } finally { $lockLink.Close() }
+          Write-Host 'PASS a locked valid desktop shortcut survives update registration'
           Set-Content "$root\ARC.html" 'bad file'
           Invoke-App $launch '/S /verify' 1
           Invoke-App $launch '/S /repair'
@@ -2011,7 +2030,7 @@ jobs:
           test "$(gh release view -R "$repo" --json tagName -q .tagName)" = v0.20.2
           echo "$EXPECTED  SHA256SUMS" | sha256sum -c -
           sha256sum -c SHA256SUMS
-          gh release create "$TAG" -R "$repo" --draft --target "$GITHUB_SHA" --title 'ARC 0.20.3 — Start on Create every time' --notes 'ARC opens on the Create waveform with a blank prompt, even when the previous session was in Lab or playing a sound. Choose Projects → Resume last session to continue your latest work. Reduced motion keeps the waveform still. The sound engine, project format and launcher interface are unchanged. Existing installs can update automatically. Close ARC and your DAW before updating. For new standalone installs use ARC-0.20.3-Setup.exe. The update manifest is signed. Windows executables do not carry an Authenticode signature.' ARC-0.20.3-Setup.exe ARC-0.20.3-Update.exe latest.json SHA256SUMS
+          gh release create "$TAG" -R "$repo" --draft --target "$GITHUB_SHA" --title 'ARC 0.20.3 — Start on Create every time' --notes 'ARC opens on the Create waveform with a blank prompt, even when the previous session was in Lab or playing a sound. Choose Projects → Resume last session to continue your latest work. Reduced motion keeps the waveform still. Setup preserves working shortcuts and retries busy Windows shortcuts. The sound engine, project format and launcher interface are unchanged. Existing installs can update automatically. Close ARC and your DAW before updating. For new standalone installs use ARC-0.20.3-Setup.exe. The update manifest is signed. Windows executables do not carry an Authenticode signature.' ARC-0.20.3-Setup.exe ARC-0.20.3-Update.exe latest.json SHA256SUMS
           mkdir staged
           gh release download "$TAG" -R "$repo" --dir staged
           (cd staged && echo "$EXPECTED  SHA256SUMS" | sha256sum -c - && sha256sum -c SHA256SUMS)
