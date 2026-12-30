@@ -1,7 +1,7 @@
-name: ARC waveform recovery and Windows desktop
+name: ARC start screen and Windows desktop
 on:
   push:
-    branches: ['qa/arc-0202-recovery', main]
+    branches: ['qa/arc-0203-startup', main]
     paths: ['.github/workflows/arc-desktop.yml']
 permissions:
   contents: read
@@ -51,13 +51,13 @@ jobs:
           using System.Text;
           using System.Text.RegularExpressions;
           using Microsoft.Win32;
-          [assembly:AssemblyVersion("0.20.2.0")]
-          [assembly:AssemblyFileVersion("0.20.2.0")]
+          [assembly:AssemblyVersion("0.20.3.0")]
+          [assembly:AssemblyFileVersion("0.20.3.0")]
           [assembly:AssemblyProduct("ARC")]
           [assembly:AssemblyDescription("ARC.DirectStart.v1")]
           [assembly:AssemblyCompany("Oddworks")]
           class Shell : Form {
-           const string Release="0.20.2", Product="ARC Launcher.exe", Unkey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC";
+           const string Release="0.20.3", Product="ARC Launcher.exe", Unkey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC";
            const string ChannelHash="4306b806980ace52e828971d16b6a552e2233e89b582b481b8a49f16b4aa2f14";
            static string Local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
            static string State=Path.Combine(Local,@"Oddwave Audio\ARC"), Feed=Path.Combine(State,@"Updates\update-channel.json");
@@ -113,12 +113,24 @@ jobs:
               throw new InvalidOperationException("Save and close ARC. Its local engine can take three minutes to finish. Retry once it stops.");
            }
            static void Link(string path,string file){
+             for(int attempt=0;;attempt++){
+               try{WriteLink(path,file);return;}
+               catch(COMException){if(attempt>=4)throw;}
+               catch(IOException e){int code=e.HResult&65535;if(attempt>=4||(code!=32&&code!=33))throw;}
+               Log("Retrying busy shortcut "+Path.GetFileName(path));Thread.Sleep(150<<attempt);
+             }
+           }
+           static void WriteLink(string path,string file){
              Directory.CreateDirectory(Path.GetDirectoryName(path));
              dynamic w=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
              if(File.Exists(path)){
                 dynamic old=w.CreateShortcut(path);string t=old.TargetPath;
                 if(!String.Equals(Path.GetDirectoryName(t),Root,StringComparison.OrdinalIgnoreCase))return;
                 if(file==null){File.Delete(path);return;}
+                // Preserve valid shortcuts even when Explorer has them open.
+                if(String.Equals(t,R(file),StringComparison.OrdinalIgnoreCase)&&
+                   String.Equals((string)old.WorkingDirectory,Root,StringComparison.OrdinalIgnoreCase)&&
+                   String.Equals(((string)old.IconLocation??"").Replace(", ",","),R("ARC.exe")+",0",StringComparison.OrdinalIgnoreCase))return;
              }
              if(file==null)return;
              dynamic l=w.CreateShortcut(path);l.TargetPath=R(file);l.WorkingDirectory=Root;l.IconLocation=R("ARC.exe")+",0";l.Save();
@@ -516,7 +528,7 @@ jobs:
           $f=[IO.File]::Create("$pwd\ARC.ico"); $icon.Save($f); $f.Close()
           @'
           <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-           <assemblyIdentity name="Oddworks.ARC" version="0.20.2.0" type="win32" processorArchitecture="amd64"/>
+           <assemblyIdentity name="Oddworks.ARC" version="0.20.3.0" type="win32" processorArchitecture="amd64"/>
            <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
            <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application>
           </assembly>
@@ -574,7 +586,7 @@ jobs:
               data=files[key].read_bytes()
               assert data.count(b'0.17.6')==count,key
               dst=Path(key.replace('/','-'))
-              dst.write_bytes(data.replace(b'0.17.6',b'0.20.2'))
+              dst.write_bytes(data.replace(b'0.17.6',b'0.20.3'))
               files[key]=dst
           import ast
           module=files['ai/studio.py'].read_text(encoding='utf-8-sig')
@@ -958,7 +970,6 @@ jobs:
           for marker,replacement,expected in json.loads(zlib.decompress(base64.b64decode(wave_delta,validate=True),-15)):
               assert doc.count(marker.encode())==expected, 'Unrecognised Create waveform'
               doc=doc.replace(marker.encode(),replacement.encode())
-          Path('previous.html').write_bytes(doc.replace(b'0.20.2',b'0.20.1'))
           # Preserve the opening illustration across display, focus and graphics changes.
           restore_delta=(
               'pVhrc9u6Ef0rstLKBElRpN6yTGfc26a3M/b0Tpq2H2x9gEhQQi8FqCT1cG399x6ApETKyk3SZkYhgF0AiwV29xw/PTUDKdKs8XffMIh/95r3Mv93xnPzA02C'
@@ -993,8 +1004,21 @@ jobs:
           for marker,replacement,expected in json.loads(zlib.decompress(base64.b64decode(restore_delta,validate=True),-15)):
               assert doc.count(marker.encode())==expected, 'Unrecognised ARC 0.20.1 waveform'
               doc=doc.replace(marker.encode(),replacement.encode())
+          Path('previous.html').write_bytes(doc.replace(b'0.20.3',b'0.20.2'))
+          # Open in New sound mode. Keep the last session accessible inside Projects.
+          start_delta=(
+              'lVLNbtswDH4V1xtQGzFcBNgpiTMU2YAd2h2a3uIcZJlOtCqUS9HJgiTPtXufbJLSok0zDNtJEsnvhxRns/iDIHmnqsrg2F+viXdrZVWltOLtYKnqGvBQlpi7'
+              '5ASQgaJlfxdn/wg8w/Xn2SzOTWWB1pB8TMr4taKM0zRbCjsFa5XB/T7BfC10B8WnNLtP0kNm1arVMNAZi8oObjPn429cj3/GBA9R1Citb1RFgrZJOiy926ZD'
+              'yU76NOfbjaKNwtps8muSX8A+fM5N0wDdge1WEOD/Rxg8vLemxRZoCswKF3bgVN8XnGjuvKZqkou3I7uQ+z2lBNwRBlPSoOWIAqaojXQHci4JBMNXDf7lBld1'
+              'zAbd0ALmWJ2ruihj/83hWcbD57jUwtrvwvGVsVaWK8bXJG9bH38hPOFDBPp2f3tTKOfKqW7E2tGmvcuRbQVGgddhmdzUyng8skwGF+OjfuSyHNljo6Or59zI'
+              'roTW59CrEPenYx5fvrXx2AFtp6BBsiHnIlQ6GznDT54Ytz3IRUvmhyvI0bXZK+Po6VdUxr2XaN2R8N/qM/a0SYNSK/lQJGkx3vnfoXQni7pohLYwtAV2Wg8n'
+              'bj/8Qh8CslZCm8WZr/wYr0y99e5aghawTo46Yb/OFqY/n/8G'
+          )
+          for marker,replacement,expected in json.loads(zlib.decompress(base64.b64decode(start_delta,validate=True),-15)):
+              assert doc.count(marker.encode())==expected, 'Unrecognised ARC 0.20.2 startup'
+              doc=doc.replace(marker.encode(),replacement.encode())
           target.write_bytes(doc)
-          assert doc.count(b'0.20.2')==4
+          assert doc.count(b'0.20.3')==4
           final={k:digest(p.read_bytes()) for k,p in files.items()}
           index=''.join(h+'\t'+k+'\n' for k,h in sorted(final.items()))
           print('Verified files',len(final),'index',digest(index.encode()))
@@ -1008,12 +1032,12 @@ jobs:
           '@
           $pack | python - $root $state
           if ($LASTEXITCODE) { throw 'Payload verification failed' }
-          Compile 'out\ARC-0.20.2-Setup.exe' @('/resource:Setup.zip,files.zip')
-          Compile 'out\ARC-0.20.2-Update.exe' @('/resource:Update.zip,files.zip')
-          if ((Get-Item 'out\ARC-0.20.2-Update.exe').Length -gt 9000000){throw 'Unexpected runtime or model in patch'}
-          foreach($file in @('ARC Launcher.exe','out\ARC-0.20.2-Update.exe','out\ARC-0.20.2-Setup.exe')){
+          Compile 'out\ARC-0.20.3-Setup.exe' @('/resource:Setup.zip,files.zip')
+          Compile 'out\ARC-0.20.3-Update.exe' @('/resource:Update.zip,files.zip')
+          if ((Get-Item 'out\ARC-0.20.3-Update.exe').Length -gt 9000000){throw 'Unexpected runtime or model in patch'}
+          foreach($file in @('ARC Launcher.exe','out\ARC-0.20.3-Update.exe','out\ARC-0.20.3-Setup.exe')){
             $v=(Get-Item $file).VersionInfo
-            if ($v.FileVersion -ne '0.20.2.0' -or $v.ProductName -ne 'ARC' -or $v.CompanyName -ne 'Oddworks' -or $v.Comments -ne 'ARC.DirectStart.v1') { throw "Missing direct-start declaration on $file" }
+            if ($v.FileVersion -ne '0.20.3.0' -or $v.ProductName -ne 'ARC' -or $v.CompanyName -ne 'Oddworks' -or $v.Comments -ne 'ARC.DirectStart.v1') { throw "Missing direct-start declaration on $file" }
           }
           Write-Host 'PASS launch interface declared on setup, patch and launcher'
           Get-FileHash out\*.exe | Format-List
@@ -1233,6 +1257,35 @@ jobs:
              if(await colour()<100)throw Error('Animated waveform did not recover');
              console.log('PASS idle animation, reduced motion, vector fallback and graphics reset');
              console.log(await ev('('+studio.toString()+')()'));
+             await wait(650);
+             const saved=await ev('localStorage.getItem(storeKey)');
+             if(!saved || !JSON.parse(saved).design?.prompt?.includes('gentle stream'))throw Error('Autosave fixture missing');
+             const sameSession=()=>ev('localStorage.getItem(storeKey)').then(x=>x===saved);
+             const idle=()=>ev(`ArcDesk.simple()&&!document.querySelector('.arcIdle').hidden&&
+               document.getElementById('arcTake').hidden&&document.getElementById('arcRibbon').getBoundingClientRect().height>50&&
+               getComputedStyle(document.getElementById('arcArt')).visibility==='visible'&&
+               getComputedStyle(document.querySelector('.arcIdle h1')).marginTop==='0px'&&
+               document.querySelector('.arcIdle h1').innerText==='What do you want to hear?'&&
+               !document.getElementById('prompt').value&&document.getElementById('seconds').value==='4'&&
+               document.getElementById('arcKind').value==='One-shot'&&!wantsPlay&&!dialog.open`);
+             for(const previous of ['Create','Lab']){
+               if(previous==='Lab')await ev("document.getElementById('arcLab').click()");
+               await cmd("Page.reload",{ignoreCache:true});
+               await wait(1550);
+               if(!await idle()||!await sameSession()||await colour()<100)throw Error('Launch from '+previous+' did not show the opening waveform or changed the session');
+               let a=await sample();await wait(450);
+               if(a===await sample())throw Error('Static waveform after reopening from '+previous);
+               const resumed=await ev(`(()=>{
+                 const el=id=>document.getElementById(id);
+                 el('arcProjects').click();const resume=el('arcResume');if(!resume?.offsetWidth)return false;
+                 resume.click();
+                 return !dialog.open&&!el('arcTake').hidden&&el('prompt').value===project.design.prompt&&
+                   project.kind==='Loop'&&project.duration===8&&current().aqua.startsWith('stream/');
+               })()`);
+               if(!resumed||!await sameSession())throw Error('Could not resume the saved session');
+             }
+             console.log('PASS animated Create and Resume last session on repeated launches from Create and Lab');
+
            });
            completed=true;
           })().catch(e=>{console.error(e.message);process.exitCode=1})
@@ -1257,7 +1310,7 @@ jobs:
           # An earlier launcher fixture reads the candidate manifest from local files.
           # Only its transport differs. The pinned key and all signature checks stay active.
           $src=Get-Content .\Desktop.cs -Raw
-          $src=$src.Replace('0.20.2','0.17.6').Replace('u=studio.UPDATER;u._check();',"u=studio.UPDATER;u.transport=lambda url:open('candidate.json' if url.endswith('.json') else 'candidate.exe','rb');u._check();")
+          $src=$src.Replace('0.20.3','0.17.6').Replace('u=studio.UPDATER;u._check();',"u=studio.UPDATER;u.transport=lambda url:open('candidate.json' if url.endswith('.json') else 'candidate.exe','rb');u._check();")
           $src | Set-Content -Encoding utf8 Desktop.cs
           Compile 'earlier-launcher.exe' @()
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -1281,8 +1334,8 @@ jobs:
           $ErrorActionPreference='Stop'
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
-          $setup="$pwd\out\ARC-0.20.2-Setup.exe"
-          $delta="$pwd\out\ARC-0.20.2-Update.exe"
+          $setup="$pwd\out\ARC-0.20.3-Setup.exe"
+          $delta="$pwd\out\ARC-0.20.3-Update.exe"
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
@@ -1296,7 +1349,7 @@ jobs:
           function Confirm-Launch(){
             $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
             $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-            if ($page.Content -notmatch 'ARC 0\.20\.2'){ throw 'Studio endpoint missing' }
+            if ($page.Content -notmatch 'ARC 0\.20\.3'){ throw 'Studio endpoint missing' }
             Write-Host "Verified desktop server on port $port"
           }
           function Stop-TestSession(){
@@ -1314,7 +1367,7 @@ jobs:
           Set-Content "$state\Models\small-sfx-v1\preserve.txt" 'reusable'
           Set-Content "$state\PromptMemory.json" '{}' -NoNewline
           Invoke-App $setup ('/S /LOCALAI=0 /DIR="'+$root+'"')
-          Assert-Ready '0.20.2'
+          Assert-Ready '0.20.3'
           Invoke-App $launch '/S /verify'
           $w=New-Object -ComObject WScript.Shell
           $lnk=[Environment]::GetFolderPath('Desktop')+'\Oddwave ARC.lnk'
@@ -1324,7 +1377,7 @@ jobs:
           if(!(Test-Path "$env:LOCALAPPDATA\Programs\Common\VST3\ARC Play.vst3\Contents\x86_64-win\ARC Play.vst3")){throw 'VST3 missing'}
           Set-Content "$root\keep.arc.json" 'session' -NoNewline
           $py=(Get-FileHash "$root\ai\pythonw.exe").Hash
-          & "$root\ai\python.exe" -B -X utf8 -c "import studio,updates,ai_edge_litert.interpreter,soundfile,numpy,sentencepiece; assert studio.UPDATER.current=='0.20.2'; print('Runtime and AI libraries import OK')"
+          & "$root\ai\python.exe" -B -X utf8 -c "import studio,updates,ai_edge_litert.interpreter,soundfile,numpy,sentencepiece; assert studio.UPDATER.current=='0.20.3'; print('Runtime and AI libraries import OK')"
           if($LASTEXITCODE){throw 'Runtime did not load'}
           $ports=@'
           import studio, types, tempfile
@@ -1374,6 +1427,13 @@ jobs:
           Confirm-Launch
           if((Get-Content "$state\Updates\desktop-port.txt" -Raw) -ne $port){throw 'Browser storage origin changed'}
           Stop-TestSession
+          $unchanged=(Get-Item $lnk).LastWriteTimeUtc
+          $lockLink=[IO.File]::Open($lnk,'Open','Read','Read')
+          try {
+            Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
+            if((Get-Item $lnk).LastWriteTimeUtc -ne $unchanged){throw 'Windows shortcut was rewritten'}
+          } finally { $lockLink.Close() }
+          Write-Host 'PASS a locked valid desktop shortcut survives update registration'
           Set-Content "$root\ARC.html" 'bad file'
           Invoke-App $launch '/S /verify' 1
           Invoke-App $launch '/S /repair'
@@ -1383,7 +1443,7 @@ jobs:
           Wait-For { !(Test-Path $reg) }
           if((Test-Path $lnk) -or (Test-Path $launch)){throw 'Uninstall incomplete'}
           Invoke-App $setup ('/S /LOCALAI=0 /DIR="'+$root+'"')
-          Assert-Ready '0.20.2'
+          Assert-Ready '0.20.3'
           if((Get-Content "$root\keep.arc.json" -Raw) -ne 'session' -or (Get-Content "$state\PromptMemory.json" -Raw) -ne '{}' -or !(Test-Path "$state\Models\small-sfx-v1\preserve.txt") -or (Get-FileHash "$root\ai\pythonw.exe").Hash -ne $py){throw 'Data preservation failed'}
           if((Get-Content "$state\Updates\desktop-port.txt" -Raw) -ne $port){throw 'Saved port changed'}
           Invoke-App $launch '/S /verify'
@@ -1421,8 +1481,8 @@ jobs:
           $ErrorActionPreference='Stop'
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
-          $setup="$pwd\out\ARC-0.20.2-Setup.exe"
-          $delta="$pwd\out\ARC-0.20.2-Update.exe"
+          $setup="$pwd\out\ARC-0.20.3-Setup.exe"
+          $delta="$pwd\out\ARC-0.20.3-Update.exe"
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
@@ -1436,7 +1496,7 @@ jobs:
           function Confirm-Launch(){
             $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
             $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-            if ($page.Content -notmatch 'ARC 0\.20\.2'){ throw 'Studio endpoint missing' }
+            if ($page.Content -notmatch 'ARC 0\.20\.3'){ throw 'Studio endpoint missing' }
             Write-Host "Verified desktop server on port $port"
           }
           function Stop-TestSession(){
@@ -1496,14 +1556,14 @@ jobs:
           try { Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0' 1 } finally { $stream.Close() }
           if ((Get-FileHash "$root\ARC.html").Hash -ne $old -or (Get-Content "$root\ARC-build.json" -Raw|ConvertFrom-Json).version -ne '0.17.6'){throw 'Failed delta left mixed files'}
           Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
-          Assert-Ready '0.20.2'
+          Assert-Ready '0.20.3'
           Invoke-App $launch '/S /verify'
           if ((Get-Item "$root\ai\pythonw.exe").LastWriteTimeUtc -ne $stamp){throw 'Runtime unexpectedly rewritten'}
           Invoke-App $launch '/S /rollback'
           Wait-For { (Select-String 'Recovered 0.17.6' $log).Count -ge 2 }
           if ((Get-FileHash "$root\ARC.html").Hash -ne $old){ throw 'Rollback did not restore application' }
           Invoke-App $delta '/S /UPDATE=1 /LOCALAI=0'
-          Assert-Ready '0.20.2'
+          Assert-Ready '0.20.3'
           Invoke-App $launch '/S /offline'
           Confirm-Launch
           Stop-TestSession
@@ -1525,8 +1585,8 @@ jobs:
           $ErrorActionPreference='Stop'
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
-          $setup="$pwd\out\ARC-0.20.2-Setup.exe"
-          $delta="$pwd\out\ARC-0.20.2-Update.exe"
+          $setup="$pwd\out\ARC-0.20.3-Setup.exe"
+          $delta="$pwd\out\ARC-0.20.3-Update.exe"
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
@@ -1540,7 +1600,7 @@ jobs:
           function Confirm-Launch(){
             $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
             $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-            if ($page.Content -notmatch 'ARC 0\.20\.2'){ throw 'Studio endpoint missing' }
+            if ($page.Content -notmatch 'ARC 0\.20\.3'){ throw 'Studio endpoint missing' }
             Write-Host "Verified desktop server on port $port"
           }
           function Stop-TestSession(){
@@ -1588,7 +1648,7 @@ jobs:
           '@
           if(![Controls]::Click($p.MainWindowHandle,'Install ARC')){ throw 'Install button unavailable' }
           Wait-For { $null -ne (Find-Element 'Launch ARC') }
-          Assert-Ready '0.20.2'
+          Assert-Ready '0.20.3'
           if(![Controls]::Click($p.MainWindowHandle,'Launch ARC')){ throw 'Launch button unavailable' }
           Wait-For { (Test-Path $log) -and (Select-String 'Studio ready' $log -Quiet) }
           Confirm-Launch
@@ -1650,8 +1710,8 @@ jobs:
           $ErrorActionPreference='Stop'
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
-          $setup="$pwd\out\ARC-0.20.2-Setup.exe"
-          $delta="$pwd\out\ARC-0.20.2-Update.exe"
+          $setup="$pwd\out\ARC-0.20.3-Setup.exe"
+          $delta="$pwd\out\ARC-0.20.3-Update.exe"
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
@@ -1665,7 +1725,7 @@ jobs:
           function Confirm-Launch(){
             $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
             $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-            if ($page.Content -notmatch 'ARC 0\.20\.2'){ throw 'Studio endpoint missing' }
+            if ($page.Content -notmatch 'ARC 0\.20\.3'){ throw 'Studio endpoint missing' }
             Write-Host "Verified desktop server on port $port"
           }
           function Stop-TestSession(){
@@ -1681,17 +1741,17 @@ jobs:
           $oldFolder=$root
           Invoke-App $setup '/S /LOCALAI=0'
           $root=(Get-ItemProperty $reg).InstallLocation
-          Assert-Ready '0.20.2'
+          Assert-Ready '0.20.3'
           if ($root -eq $oldFolder -or !(Test-Path "$oldFolder\sample-project.arc.json") -or !(Test-Path "$state\Models\small-sfx-v1\placeholder.txt") -or (Get-Content "$state\PromptMemory.json" -Raw) -ne '{}' -or (Get-Content "$state\Updates\desktop-port.txt" -Raw) -ne '53002') {throw 'Legacy data changed'}
           Invoke-App "$root\ARC Launcher.exe" '/S /verify'
-          Write-Host "PASS 0.17.6 uninstall followed by default 0.20.2 install: $root"
+          Write-Host "PASS 0.17.6 uninstall followed by default 0.20.3 install: $root"
   sign:
     if: github.ref == 'refs/heads/main' && github.repository == 'jlc12three-ship-it/ARC-Downloads'
     needs: [build, clean, upgrade, gui, legacy]
     runs-on: ubuntu-latest
     timeout-minutes: 6
     env:
-      TAG: v0.20.2
+      TAG: v0.20.3
     outputs:
       digest: ${{ steps.integrity.outputs.digest }}
     steps:
@@ -1704,7 +1764,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)" = v0.20.1
+          test "$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)" = v0.20.2
           gh api --jq '.content' "repos/$GITHUB_REPOSITORY/contents/update-channel.json?ref=$GITHUB_SHA" | base64 -d > out/update-channel.json
           echo '4306b806980ace52e828971d16b6a552e2233e89b582b481b8a49f16b4aa2f14  out/update-channel.json' | sha256sum -c -
       - name: Verify publisher key and sign installer manifest
@@ -1734,7 +1794,7 @@ jobs:
           with setup.open('rb') as f:
               if f.read(2)!=b'MZ' or not 0<size<=1024**3:raise SystemExit('Invalid Windows installer')
               f.seek(0);digest=hashlib.file_digest(f,'sha256').hexdigest()
-          m=dict(product='oddwave.arc.windows-x64',channel='stable',version=version,url=f'https://github.com/{repo}/releases/download/{tag}/{setup.name}',size=size,sha256=digest,notes='Restore the Create waveform after graphics resets and add a fallback when animation is unavailable. If using Astropatch, install the latest hub update from Downloads before restarting ARC. Close ARC and your DAW before updating.')
+          m=dict(product='oddwave.arc.windows-x64',channel='stable',version=version,url=f'https://github.com/{repo}/releases/download/{tag}/{setup.name}',size=size,sha256=digest,notes='ARC opens on the Create waveform with a fresh prompt every time. Open Projects and choose Resume last session to continue the previous sound. Close ARC and your DAW before updating.')
           data=json.dumps(m,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode('ascii')
           sig=subprocess.check_output(['openssl','dgst','-sha256','-sign',key],input=data)
           Path('latest.json').write_text(json.dumps(dict(release=m,signature=base64.b64encode(sig).decode('ascii')),indent=2))
@@ -1743,7 +1803,7 @@ jobs:
       - id: integrity
         run: |
           cd out
-          sha256sum ARC-0.20.2-Setup.exe ARC-0.20.2-Update.exe latest.json > SHA256SUMS
+          sha256sum ARC-0.20.3-Setup.exe ARC-0.20.3-Update.exe latest.json > SHA256SUMS
           echo "digest=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -1766,13 +1826,13 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: arc-signature
-      - name: Validate the installed 0.20.1 updater against signed release files
+      - name: Validate the installed 0.20.2 updater against signed release files
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.20.1/ARC-0.20.1-Setup.exe'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.20.2/ARC-0.20.2-Setup.exe'
           curl.exe -fsSL --retry 3 -o baseline.exe $uri
-          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne 'A7BF078630C2FB89F4E9F1C417B366DD50FC51E30DD900CF44741B18B6187C87') { throw 'Baseline failed verification' }
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '4CE363240F157B44EC03A92D519325A185AEDF9D754B25D30278C9D81F8BF784') { throw 'Baseline failed verification' }
           $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           function Run-Setup ($exe, $arguments) {
@@ -1785,7 +1845,7 @@ jobs:
 
 
           Run-Setup 'baseline.exe' '/S'
-          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.20.1') { throw 'Baseline mismatch' }
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.20.2') { throw 'Baseline mismatch' }
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:LOCALAPPDATA 'Programs\Oddwave Audio\ARC'
           $state = Join-Path $env:LOCALAPPDATA 'Oddwave Audio\ARC\Updates'
@@ -1799,11 +1859,11 @@ jobs:
           sys.stdout=sys.stderr=open(folder/'test-result.txt','w',encoding='utf8',buffering=1)
           import studio,updates
           u=studio.UPDATER
-          assert u.current=='0.20.1',u.current
+          assert u.current=='0.20.2',u.current
           feed=updates.config(u.settings)['feed']
           assert feed=='https://github.com/jlc12three-ship-it/ARC-Downloads/releases/latest/download/latest.json'
           if os.environ['ARC_TEST_SOURCE']=='draft':
-              files={feed:folder/'latest.json','https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.20.2/ARC-0.20.2-Update.exe':folder/'ARC-0.20.2-Update.exe'}
+              files={feed:folder/'latest.json','https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.20.3/ARC-0.20.3-Update.exe':folder/'ARC-0.20.3-Update.exe'}
               u.transport=lambda url:files[url].open('rb')
           server=studio.desktop_server()
           print('Desktop port:',server.server_port,'Live or draft:',os.environ['ARC_TEST_SOURCE'])
@@ -1829,7 +1889,7 @@ jobs:
           with server:
               thread=threading.Thread(target=server.serve_forever,daemon=True)
               thread.start()
-              assert wait('check','checking','available')['version']=='0.20.2'
+              assert wait('check','checking','available')['version']=='0.20.3'
               wait('download','downloading','ready')
               assert updates.verified_setup(u.path(u.manifest),u.manifest)
               wait('install','pending','installing')
@@ -1848,17 +1908,17 @@ jobs:
           }
           foreach ($item in @($log,"$state\helper-error.txt","$state\install-error.txt","$root\ARC-build.json")) { if (Test-Path $item) { Get-Content $item } }
           if ($app.ExitCode -ne 0) { throw 'Installed updater check failed' }
-          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.20.2') { throw 'Incorrect installed version' }
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.20.3') { throw 'Incorrect installed version' }
           if ((Get-Content -LiteralPath $marker -Raw) -ne 'sample session' -or (Get-FileHash "$root\ai\pythonw.exe").Hash -ne $before) { throw 'Session or runtime changed' }
           $port = Get-Content "$PWD\bound.txt" -Raw
           for ($i=0; $i -lt 20; $i++) {
-            try { $page = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 2; if ($page.Content -match 'ARC 0\.20\.2') { break } } catch {}
+            try { $page = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 2; if ($page.Content -match 'ARC 0\.20\.3') { break } } catch {}
             Start-Sleep -Seconds 1
           }
-          if (!$page -or $page.Content -notmatch 'ARC 0\.20\.2') { throw 'Relaunched app unavailable' }
-          & "$root\ai\python.exe" -B -X utf8 -c "import studio; u=studio.UPDATER; u._check(); print(u.status()); assert u.current=='0.20.2' and u.status()['state']=='current'"
+          if (!$page -or $page.Content -notmatch 'ARC 0\.20\.3') { throw 'Relaunched app unavailable' }
+          & "$root\ai\python.exe" -B -X utf8 -c "import studio; u=studio.UPDATER; u._check(); print(u.status()); assert u.current=='0.20.3' and u.status()['state']=='current'"
           if ($LASTEXITCODE) { throw 'Unexpected repeat offer' }
-          Write-Host 'PASS Windows signed upgrade, signed 0.20.1 to 0.20.2, app restart, same port, session, runtime and no repeat offer'
+          Write-Host 'PASS Windows signed upgrade, signed 0.20.2 to 0.20.3, app restart, same port, session, runtime and no repeat offer'
   launcher:
     needs: sign
     runs-on: windows-latest
@@ -1896,8 +1956,8 @@ jobs:
           $ErrorActionPreference='Stop'
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
-          $setup="$pwd\out\ARC-0.20.2-Setup.exe"
-          $delta="$pwd\out\ARC-0.20.2-Update.exe"
+          $setup="$pwd\out\ARC-0.20.3-Setup.exe"
+          $delta="$pwd\out\ARC-0.20.3-Update.exe"
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
@@ -1911,7 +1971,7 @@ jobs:
           function Confirm-Launch(){
             $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
             $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-            if ($page.Content -notmatch 'ARC 0\.20\.2'){ throw 'Studio endpoint missing' }
+            if ($page.Content -notmatch 'ARC 0\.20\.3'){ throw 'Studio endpoint missing' }
             Write-Host "Verified desktop server on port $port"
           }
           function Stop-TestSession(){
@@ -1926,7 +1986,7 @@ jobs:
           $launcher="$root\ARC Launcher.exe"
           Copy-Item .\earlier-launcher.exe $launcher
           Copy-Item .\latest.json "$root\ai\candidate.json"
-          Copy-Item .\ARC-0.20.2-Update.exe "$root\ai\candidate.exe"
+          Copy-Item .\ARC-0.20.3-Update.exe "$root\ai\candidate.exe"
           New-Item -ItemType Directory -Path "$root\.arc-desktop" -Force|Out-Null
           $files=foreach ($rel in @('ARC Launcher.exe','ARC.exe','ARC-build.json','ARC.html','ai/pythonw.exe','ai/updates.py','@channel')){
             $f=if($rel -eq '@channel'){"$state\Updates\update-channel.json"}else{"$root\$rel"}
@@ -1935,9 +1995,9 @@ jobs:
           $files | Set-Content "$root\.arc-desktop\index" -Encoding utf8NoBOM
           $before=(Get-FileHash $launcher).Hash
           Invoke-App $launcher '/S'
-          Wait-For {Select-String -Path $log -Pattern 'Studio ready 0.20.2' -Quiet}
+          Wait-For {Select-String -Path $log -Pattern 'Studio ready 0.20.3' -Quiet}
           Confirm-Launch
-          Assert-Ready '0.20.2'
+          Assert-Ready '0.20.3'
           if((Get-FileHash $launcher).Hash -eq $before){throw 'Launcher did not replace itself'}
           if(!(Select-String 'Feed available' $log -Quiet)){throw 'Update was not discovered'}
           Invoke-App $launcher '/S /verify'
@@ -1962,19 +2022,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED: ${{ needs.sign.outputs.digest }}
-          TAG: v0.20.2
+          TAG: v0.20.3
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
           test "$(gh api "repos/$repo/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
-          test "$(gh release view -R "$repo" --json tagName -q .tagName)" = v0.20.1
+          test "$(gh release view -R "$repo" --json tagName -q .tagName)" = v0.20.2
           echo "$EXPECTED  SHA256SUMS" | sha256sum -c -
           sha256sum -c SHA256SUMS
-          gh release create "$TAG" -R "$repo" --draft --target "$GITHUB_SHA" --title 'ARC 0.20.2 — Restore the Create waveform' --notes 'The opening waveform redraws after graphics resets, window restores and screen changes. A vector drawing stays visible when animation is unavailable. Choose New sound if ARC resumes a saved project. Audio and projects are unchanged. This build declares the ARC direct-start interface for compatible versions of Astropatch. Update Astropatch first through Downloads, Restart & install, Restart now. Close ARC and your DAW before updating. New standalone installations use ARC-0.20.2-Setup.exe. The update manifest is signed. Windows executables do not carry an Authenticode signature.' ARC-0.20.2-Setup.exe ARC-0.20.2-Update.exe latest.json SHA256SUMS
+          gh release create "$TAG" -R "$repo" --draft --target "$GITHUB_SHA" --title 'ARC 0.20.3 — Start on Create every time' --notes 'ARC opens on the Create waveform with a blank prompt, even when the previous session was in Lab or playing a sound. Choose Projects → Resume last session to continue your latest work. Reduced motion keeps the waveform still. Setup preserves working shortcuts and retries busy Windows shortcuts. The sound engine, project format and launcher interface are unchanged. Existing installs can update automatically. Close ARC and your DAW before updating. For new standalone installs use ARC-0.20.3-Setup.exe. The update manifest is signed. Windows executables do not carry an Authenticode signature.' ARC-0.20.3-Setup.exe ARC-0.20.3-Update.exe latest.json SHA256SUMS
           mkdir staged
           gh release download "$TAG" -R "$repo" --dir staged
           (cd staged && echo "$EXPECTED  SHA256SUMS" | sha256sum -c - && sha256sum -c SHA256SUMS)
-          test "$(gh release view -R "$repo" --json tagName -q .tagName)" = v0.20.1
+          test "$(gh release view -R "$repo" --json tagName -q .tagName)" = v0.20.2
           gh release edit "$TAG" -R "$repo" --draft=false --prerelease=false --latest
           unset GH_TOKEN
           for i in {1..20}; do
@@ -1984,7 +2044,7 @@ jobs:
           cmp latest.json live.json
           mkdir -p live
           cd live
-          for file in ARC-0.20.2-Setup.exe ARC-0.20.2-Update.exe latest.json SHA256SUMS; do
+          for file in ARC-0.20.3-Setup.exe ARC-0.20.3-Update.exe latest.json SHA256SUMS; do
             curl -fsSL --retry 4 "https://github.com/$repo/releases/download/$TAG/$file" -o "$file"
           done
           echo "$EXPECTED  SHA256SUMS" | sha256sum -c -
@@ -2000,9 +2060,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.20.1/ARC-0.20.1-Setup.exe'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.20.2/ARC-0.20.2-Setup.exe'
           curl.exe -fsSL --retry 3 -o baseline.exe $uri
-          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne 'A7BF078630C2FB89F4E9F1C417B366DD50FC51E30DD900CF44741B18B6187C87') { throw 'Baseline failed verification' }
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '4CE363240F157B44EC03A92D519325A185AEDF9D754B25D30278C9D81F8BF784') { throw 'Baseline failed verification' }
           $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           function Run-Setup ($exe, $arguments) {
@@ -2015,7 +2075,7 @@ jobs:
 
 
           Run-Setup 'baseline.exe' '/S'
-          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.20.1') { throw 'Baseline mismatch' }
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.20.2') { throw 'Baseline mismatch' }
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:LOCALAPPDATA 'Programs\Oddwave Audio\ARC'
           $state = Join-Path $env:LOCALAPPDATA 'Oddwave Audio\ARC\Updates'
@@ -2029,11 +2089,11 @@ jobs:
           sys.stdout=sys.stderr=open(folder/'test-result.txt','w',encoding='utf8',buffering=1)
           import studio,updates
           u=studio.UPDATER
-          assert u.current=='0.20.1',u.current
+          assert u.current=='0.20.2',u.current
           feed=updates.config(u.settings)['feed']
           assert feed=='https://github.com/jlc12three-ship-it/ARC-Downloads/releases/latest/download/latest.json'
           if os.environ['ARC_TEST_SOURCE']=='draft':
-              files={feed:folder/'latest.json','https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.20.2/ARC-0.20.2-Update.exe':folder/'ARC-0.20.2-Update.exe'}
+              files={feed:folder/'latest.json','https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.20.3/ARC-0.20.3-Update.exe':folder/'ARC-0.20.3-Update.exe'}
               u.transport=lambda url:files[url].open('rb')
           server=studio.desktop_server()
           print('Desktop port:',server.server_port,'Live or draft:',os.environ['ARC_TEST_SOURCE'])
@@ -2059,7 +2119,7 @@ jobs:
           with server:
               thread=threading.Thread(target=server.serve_forever,daemon=True)
               thread.start()
-              assert wait('check','checking','available')['version']=='0.20.2'
+              assert wait('check','checking','available')['version']=='0.20.3'
               wait('download','downloading','ready')
               assert updates.verified_setup(u.path(u.manifest),u.manifest)
               wait('install','pending','installing')
@@ -2078,17 +2138,17 @@ jobs:
           }
           foreach ($item in @($log,"$state\helper-error.txt","$state\install-error.txt","$root\ARC-build.json")) { if (Test-Path $item) { Get-Content $item } }
           if ($app.ExitCode -ne 0) { throw 'Installed updater check failed' }
-          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.20.2') { throw 'Incorrect installed version' }
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.20.3') { throw 'Incorrect installed version' }
           if ((Get-Content -LiteralPath $marker -Raw) -ne 'sample session' -or (Get-FileHash "$root\ai\pythonw.exe").Hash -ne $before) { throw 'Session or runtime changed' }
           $port = Get-Content "$PWD\bound.txt" -Raw
           for ($i=0; $i -lt 20; $i++) {
-            try { $page = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 2; if ($page.Content -match 'ARC 0\.20\.2') { break } } catch {}
+            try { $page = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 2; if ($page.Content -match 'ARC 0\.20\.3') { break } } catch {}
             Start-Sleep -Seconds 1
           }
-          if (!$page -or $page.Content -notmatch 'ARC 0\.20\.2') { throw 'Relaunched app unavailable' }
-          & "$root\ai\python.exe" -B -X utf8 -c "import studio; u=studio.UPDATER; u._check(); print(u.status()); assert u.current=='0.20.2' and u.status()['state']=='current'"
+          if (!$page -or $page.Content -notmatch 'ARC 0\.20\.3') { throw 'Relaunched app unavailable' }
+          & "$root\ai\python.exe" -B -X utf8 -c "import studio; u=studio.UPDATER; u._check(); print(u.status()); assert u.current=='0.20.3' and u.status()['state']=='current'"
           if ($LASTEXITCODE) { throw 'Unexpected repeat offer' }
-          Write-Host 'PASS Windows signed upgrade, signed 0.20.1 to 0.20.2, app restart, same port, session, runtime and no repeat offer'
+          Write-Host 'PASS Windows signed upgrade, signed 0.20.2 to 0.20.3, app restart, same port, session, runtime and no repeat offer'
   live-launcher:
     needs: publish
     runs-on: windows-latest
@@ -2096,13 +2156,13 @@ jobs:
     env:
       ARC_TEST_SOURCE: live
     steps:
-      - name: Update from a real 0.20.1 shortcut using the live feed
+      - name: Update from a real 0.20.2 shortcut using the live feed
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.20.1/ARC-0.20.1-Setup.exe'
+          $uri = 'https://github.com/jlc12three-ship-it/ARC-Downloads/releases/download/v0.20.2/ARC-0.20.2-Setup.exe'
           curl.exe -fsSL --retry 3 -o baseline.exe $uri
-          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne 'A7BF078630C2FB89F4E9F1C417B366DD50FC51E30DD900CF44741B18B6187C87') { throw 'Baseline failed verification' }
+          if ($LASTEXITCODE -or (Get-FileHash baseline.exe).Hash -ne '4CE363240F157B44EC03A92D519325A185AEDF9D754B25D30278C9D81F8BF784') { throw 'Baseline failed verification' }
           $root = "$env:LOCALAPPDATA\Programs\Oddwave Audio\ARC"
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           function Run-Setup ($exe, $arguments) {
@@ -2115,12 +2175,12 @@ jobs:
 
 
           Run-Setup 'baseline.exe' '/S'
-          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.20.1') { throw 'Baseline mismatch' }
+          if ((Get-Content "$root\ARC-build.json" -Raw | ConvertFrom-Json).version -ne '0.20.2') { throw 'Baseline mismatch' }
           $ErrorActionPreference='Stop'
           $state = "$env:LOCALAPPDATA\Oddwave Audio\ARC"
           $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OddwaveAudio.ARC'
-          $setup="$pwd\out\ARC-0.20.2-Setup.exe"
-          $delta="$pwd\out\ARC-0.20.2-Update.exe"
+          $setup="$pwd\out\ARC-0.20.3-Setup.exe"
+          $delta="$pwd\out\ARC-0.20.3-Update.exe"
           $log="$state\Logs\Desktop.log"
           function Invoke-App([string]$exe,[string]$opts,[int]$want=0){
             $p=Start-Process -FilePath $exe -ArgumentList $opts -PassThru
@@ -2134,7 +2194,7 @@ jobs:
           function Confirm-Launch(){
             $port=Get-Content "$state\Updates\desktop-port.txt" -Raw
             $page=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 5
-            if ($page.Content -notmatch 'ARC 0\.20\.2'){ throw 'Studio endpoint missing' }
+            if ($page.Content -notmatch 'ARC 0\.20\.3'){ throw 'Studio endpoint missing' }
             Write-Host "Verified desktop server on port $port"
           }
           function Stop-TestSession(){
@@ -2149,12 +2209,12 @@ jobs:
           $launcher="$root\ARC Launcher.exe"
           $before=(Get-FileHash $launcher).Hash
           Invoke-App $launcher '/S'
-          Wait-For {Select-String -Path $log -Pattern 'Studio ready 0.20.2' -Quiet}
+          Wait-For {Select-String -Path $log -Pattern 'Studio ready 0.20.3' -Quiet}
           Confirm-Launch
-          Assert-Ready '0.20.2'
+          Assert-Ready '0.20.3'
           if((Get-FileHash $launcher).Hash -eq $before){throw 'Launcher did not replace itself'}
           if(!(Select-String 'Feed available' $log -Quiet)){throw 'Update was not discovered'}
           Invoke-App $launcher '/S /verify'
           Get-Content $log -Tail 18
-          Write-Host 'PASS live 0.20.1 auto-detect, verified delta, replace locked launcher after exit, restart and installed version'
+          Write-Host 'PASS live 0.20.2 auto-detect, verified delta, replace locked launcher after exit, restart and installed version'
 
