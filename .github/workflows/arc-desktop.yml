@@ -995,11 +995,12 @@ jobs:
           Path('previous.html').write_bytes(doc.replace(b'0.20.3',b'0.20.2'))
           # Open in New sound mode. Keep the last session accessible inside Projects.
           start_delta=(
-              'lVLNbtswDH4VVxhQGzFcFNgpiTMM2YAd2h2W3uocZJnOtCqUS9HJgiTPtfuerLTdYk0zDNiJEMnvhxTv71XmywC0gfhdXKhMk5kDMlChkiT9rsMCQrAeD4cY'
-              's412LeTvk/QuTo5psOvGwdilrMswvk1V+k+ux79jrpfpvYqi2jp3Y0vStIuTSYHHAusWDYv0aW0vMlG0tVj5bfaRzCcIDx8yX9dA3yC0a+jh/0fYe3hrzekd'
-              '0AKYLa7CWFTfNpxo7jtNW8cXr1d2YQ4HSgi4JexNGY+BI+oxeeWNBOTMEGiGzw66lyyubJk9ytJ6zNCd2SovlGx0ECzU5DlvnA7hqxa+QjkbuGT8U+Rd0+Vf'
-              'CE/4EIG+3N3e5FZciepWb4Q2GV1OQ6Mx6nkFyyRbK9RsGpg8rmaDfiRVjsIw6PTquTYNa+3cOfSqz3dRmGeXr208tkC7BTgw7Elc9J1iI2P4yXMv14OcN+R/'
-              'SEOGMuaoUNHvX1GhRi/ZqiXdfWtXCadDejTOmoc8TvLZvvsdSvYmr/JauwCTkGPr3GQu99Ed9LFHVlY7vzrzlQ350le7zl1D0ABW8aDT39fZwVwvl08='
+              'lVLNbtswDH4V1xtQGzFcBNgpiTMU2YAd2h2a3uIcZJlOtCqUS9HJgiTPtXufbJLSok0zDNtJEsnvhxRns/iDIHmnqsrg2F+viXdrZVWltOLtYKnqGvBQlpi7'
+              '5ASQgaJlfxdn/wg8w/Xn2SzOTWWB1pB8TMr4taKM0zRbCjsFa5XB/T7BfC10B8WnNLtP0kNm1arVMNAZi8oObjPn429cj3/GBA9R1Citb1RFgrZJOiy926ZD'
+              'yU76NOfbjaKNwtps8muSX8A+fM5N0wDdge1WEOD/Rxg8vLemxRZoCswKF3bgVN8XnGjuvKZqkou3I7uQ+z2lBNwRBlPSoOWIAqaojXQHci4JBMNXDf7lBld1'
+              'zAbd0ALmWJ2ruihj/83hWcbD57jUwtrvwvGVsVaWK8bXJG9bH38hPOFDBPp2f3tTKOfKqW7E2tGmvcuRbQVGgddhmdzUyng8skwGF+OjfuSyHNljo6Or59zI'
+              'roTW59CrEPenYx5fvrXx2AFtp6BBsiHnIlQ6GznDT54Ytz3IRUvmhyvI0bXZK+Po6VdUxr2XaN2R8N/qM/a0SYNSK/lQJGkx3vnfoXQni7pohLYwtAV2Wg8n'
+              'bj/8Qh8CslZCm8WZr/wYr0y99e5aghawTo46Yb/OFqY/n/8G'
           )
           for marker,replacement,expected in json.loads(zlib.decompress(base64.b64decode(start_delta,validate=True),-15)):
               assert doc.count(marker.encode())==expected, 'Unrecognised ARC 0.20.2 startup'
@@ -1247,10 +1248,12 @@ jobs:
              await wait(650);
              const saved=await ev('localStorage.getItem(storeKey)');
              if(!saved || !JSON.parse(saved).design?.prompt?.includes('gentle stream'))throw Error('Autosave fixture missing');
-             const sameSession=()=>ev('localStorage.getItem(storeKey)') .then(x=>x===saved);
+             const sameSession=()=>ev('localStorage.getItem(storeKey)').then(x=>x===saved);
              const idle=()=>ev(`ArcDesk.simple()&&!document.querySelector('.arcIdle').hidden&&
                document.getElementById('arcTake').hidden&&document.getElementById('arcRibbon').getBoundingClientRect().height>50&&
                getComputedStyle(document.getElementById('arcArt')).visibility==='visible'&&
+               getComputedStyle(document.querySelector('.arcIdle h1')).marginTop==='0px'&&
+               document.querySelector('.arcIdle h1').innerText==='What do you want to hear?'&&
                !document.getElementById('prompt').value&&document.getElementById('seconds').value==='4'&&
                document.getElementById('arcKind').value==='One-shot'&&!wantsPlay&&!dialog.open`);
              for(const previous of ['Create','Lab']){
